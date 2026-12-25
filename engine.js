@@ -54,8 +54,10 @@ function cleanDepth(depth, w, h) {
     const out = new Float32Array(depth), samples = new Float32Array(25);
     for (let y = 2; y < h - 2; y++)
         for (let x = 2; x < w - 2; x++) {
-            const i = y * w + x;
-            if (isFlat(depth, i, w, 0.012)) continue;
+            // A speck sticks out from the line between its neighbors; a slope doesn't.
+            const i = y * w + x, d = depth[i] * 2;
+            if (Math.abs(depth[i - 1] + depth[i + 1] - d) < 0.012 &&
+                Math.abs(depth[i - w] + depth[i + w] - d) < 0.012) continue;
             for (let dy = -2, n = 0; dy <= 2; dy++)
                 for (let dx = -2; dx <= 2; dx++) samples[n++] = depth[i + dy * w + dx];
             const median = samples.sort()[12];
