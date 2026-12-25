@@ -1,8 +1,17 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset=utf-8>
 <title>Stereogram Generator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Free stereogram maker. Hide 3D objects, text or your own depth maps inside a pattern. Runs in your browser, no sign-up.">
+<meta property="og:title" content="Stereogram Generator">
+<meta property="og:description" content="Hide 3D objects, text or your own depth maps inside a pattern. Free and open source, runs in your browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://killedbyapixel.github.io/stereogram/">
+<meta property="og:image" content="https://killedbyapixel.github.io/stereogram/images/duck.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👀</text></svg>">
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; font-family: system-ui, -apple-system, sans-serif; background: #1a1a1a; color: #ccc; }
@@ -137,6 +146,11 @@ button:hover { background: #3a4a5a; }
     cursor: pointer;
 }
 
+.help { font-size: 13px; line-height: 1.45; color: #aaa; }
+.help summary { cursor: pointer; color: #7af; }
+.help p { margin-top: 6px; }
+.help strong { color: #ccc; }
+
 .separator { border-top: 1px solid #333; margin: 4px 0; }
 
 /* Canvas area */
@@ -225,6 +239,11 @@ button:hover { background: #3a4a5a; }
 <div class="app">
     <div class="sidebar">
         <h1>Stereogram Generator</h1>
+        <details class="help">
+            <summary>How do I see it?</summary>
+            <p>Look <em>through</em> the picture, as if at something far behind it, and let your eyes relax until neighboring repeats drift together. Hold that and the shape rises out.</p>
+            <p>Turn on <strong>Convergence Dots</strong> for help: when the two dots become three, you are there. If it still hides from you, turn up <strong>Object Light</strong>.</p>
+        </details>
 
         <h2>Depth Image</h2>
         <div class="control-group">
@@ -317,6 +336,7 @@ button:hover { background: #3a4a5a; }
                 <option value="gems">Gems</option>
                 <option value="stars">Stars</option>
                 <option value="hearts">Hearts</option>
+                <option value="snowflakes">Snowflakes</option>
                 <option value="mosaic">Mosaic</option>
                 <option value="gradient">Gradient Noise</option>
                 <option value="warped">Warped Noise</option>

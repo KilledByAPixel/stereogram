@@ -196,16 +196,38 @@ function sendImageDepth(image) {
 
 function sendTextDepth() {
     const [w, h] = clearOffscreen();
-    const text = textInput.value || ' ';
-    // Measure once at a known size, then scale to fit 90% of the canvas.
-    offCtx.font = `100px ${fontSelect.value}`;
+    // Measure at a known size, then break the text wherever lets it be biggest.
+    const font = (size) => offCtx.font = `${size}px ${fontSelect.value}`;
+    font(100);
+    const text = textInput.value.trim() || ' ';
+    const words = text.split(/\s+/), measure = (t) => offCtx.measureText(t).width;
     const m = offCtx.measureText(text);
     const up = m.actualBoundingBoxAscent || 80, down = m.actualBoundingBoxDescent || 0;
-    const size = 100 * Math.min(w * 0.9 / Math.max(1, m.width), h * 0.9 / Math.max(1, up + down));
-    offCtx.font = `${size}px ${fontSelect.value}`;
+    const spacing = (up + down) * 1.15;
+
+    const widths = new Set();
+    for (let i = 0; i < words.length; i++)
+        for (let j = i; j < words.length; j++) widths.add(measure(words.slice(i, j + 1).join(' ')));
+    let lines = [text], size = 0;
+    for (const limit of widths) {
+        const wrapped = [];
+        for (const word of words) {
+            const longer = wrapped.length ? wrapped.at(-1) + ' ' + word : word;
+            if (wrapped.length && measure(longer) <= limit) wrapped[wrapped.length - 1] = longer;
+            else wrapped.push(word);
+        }
+        const wide = Math.max(1, ...wrapped.map(measure));
+        const tall = spacing * (wrapped.length - 1) + up + down;
+        const fit = 100 * Math.min(w * 0.9 / wide, h * 0.88 / tall);
+        if (fit > size) { size = fit; lines = wrapped; }
+    }
+
+    font(size);
     offCtx.fillStyle = '#fff';
     offCtx.textAlign = 'center';
-    offCtx.fillText(text, w / 2, h / 2 + (up - down) / 2 * size / 100);
+    const scale = size / 100, tall = spacing * (lines.length - 1) + up + down;
+    lines.forEach((line, i) =>
+        offCtx.fillText(line, w / 2, h / 2 + (up + spacing * i - tall / 2) * scale));
     sendOffscreenDepth(true);
 }
 
@@ -308,7 +330,7 @@ autoDepthBtn.addEventListener('click', () => worker.postMessage({ type: 'auto', 
 
 surpriseBtn.addEventListener('click', () => {
     const pick = (list) => list[Math.random() * list.length | 0];
-    const artistic = ['silk', 'leaves', 'blossoms', 'gems', 'stars', 'hearts', 'mosaic', 'subject'];
+    const artistic = ['silk', 'leaves', 'blossoms', 'gems', 'stars', 'hearts', 'snowflakes', 'mosaic', 'subject'];
     patternSelect.value = pick(artistic.filter(p => p !== patternSelect.value));
     paletteSelect.value = pick([...paletteSelect.options].map(o => o.value).filter(p => p !== paletteSelect.value));
     newSeed();
@@ -316,6 +338,7 @@ surpriseBtn.addEventListener('click', () => {
     startRender();
 });
 
+fullscreenBtn.hidden = !document.fullscreenEnabled;  // iPhones can't
 fullscreenBtn.addEventListener('click', () => {
     if (document.fullscreenElement) document.exitFullscreen();
     else mainCanvas.requestFullscreen();

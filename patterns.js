@@ -37,6 +37,7 @@ export const PALETTES = {
     autumn:  { name: 'Autumn',       colors: ['#23110c', '#6b2316', '#b5471b', '#e08e2b', '#efc56a', '#7f9a4b'] },
     candy:   { name: 'Candy',        colors: ['#2b1b5a', '#e4327c', '#ff8a5b', '#ffd93d', '#4fd3c4', '#f7fff7'] },
     copper:  { name: 'Copper & Teal', colors: ['#101820', '#1f4e5f', '#3d9a9b', '#c56b3e', '#e9a66b', '#fbe8d3'] },
+    festive: { name: 'Festive',      colors: ['#0b3d2e', '#17713f', '#3fa35b', '#f4d06f', '#e63946', '#a4121f'] },
     ink:     { name: 'Ink',          colors: ['#0c0c10', '#34343c', '#6f6f78', '#a9a8ab', '#dbd8d2', '#fbf8f1'] },
 };
 
@@ -192,6 +193,20 @@ const SHAPES = {
         const reach = 0.42 / (Math.cos(a) * 0.42 + Math.abs(Math.sin(a)) * 0.94);
         const v = r / reach;
         return v >= 1 ? null : [0.55 * (1 - v), 0.1 * (1 - v)];
+    },
+    snowflakes: (x, y) => {
+        // A frosted disc with a raised six-armed crystal.
+        const r = hypot(x, y);
+        if (r >= 1) return null;
+        const a = mod(Math.atan2(y, x) + Math.PI / 6, Math.PI / 3) - Math.PI / 6;
+        const along = r * Math.cos(a), off = Math.abs(r * Math.sin(a));
+        let d = along < 0.86 ? off - 0.055 : 1;
+        for (const at of [0.34, 0.6]) {             // side branches at 60 degrees
+            const p = (along - at) * 0.5 + off * 0.866;
+            if (p > 0 && p < 0.27) d = Math.min(d, Math.abs((along - at) * 0.866 - off * 0.5) - 0.045);
+        }
+        const flake = 1 - smooth(-0.02, 0.03, d);
+        return [0.35 * Math.sqrt(1 - r * r) + 0.12 * flake, -0.22 + 0.75 * flake];
     },
     hearts: (x, y) => {
         x *= 1.2; y = -y * 1.2 + 0.12;
@@ -444,7 +459,7 @@ export function bakeTile(params, repeat, height, subject) {
     if (pattern === 'custom') paintImage(tile, subject.image);
     else if (pattern === 'subject' || SHAPES[pattern])
         paintStamps(tile, pattern === 'subject' ? subjectShape(subject) : SHAPES[pattern],
-            cell * ss * (pattern === 'subject' ? 1.5 : pattern === 'hearts' ? 1.3 : 1), random, palette,
+            cell * ss * (pattern === 'subject' ? 1.5 : ['hearts', 'snowflakes'].includes(pattern) ? 1.3 : 1), random, palette,
             pattern !== 'subject' && pattern !== 'hearts');
     else (PAINTERS[pattern] || PAINTERS.silk)(tile, params, palette, random);
 

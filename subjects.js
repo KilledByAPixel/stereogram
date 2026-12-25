@@ -62,6 +62,33 @@ export const SUBJECTS = {
         };
         return min(gear(x + 0.32, y + 0.2, z, 0.56, 16, 0), gear(x - 0.53, y - 0.42, z, 0.4, 12, 0.13)) * 0.7;
     } },
+    tree: { name: 'Christmas Tree', tilt: [0.18, 0.3, 0], field(x, y, z) {
+        const r = hypot(x, z), a = atan2(z, x);
+        let d = max(r - 0.1, abs(y + 0.8) - 0.14);                           // trunk
+        for (const [base, top, radius, balls] of [[-0.7, 0.02, 0.62, 9], [-0.3, 0.4, 0.48, 7], [0.1, 0.76, 0.34, 5]]) {
+            const tall = top - base, slope = hypot(tall, radius);
+            d = min(d, max(((y - top) * radius + r * tall) / slope, base - y) - 0.015);
+            const part = PI * 2 / balls, turn = a - part * Math.round(a / part);
+            d = min(d, hypot(r * cos(turn) - radius * 0.93, y - base - 0.03, r * sin(turn)) - 0.075);
+        }
+        const sy = y - 0.84, sr = hypot(x, sy);                              // star
+        const point = abs(((atan2(x, sy) / (PI * 0.4) + 0.5) % 1 + 1) % 1 - 0.5) * PI * 0.4;
+        const star = (sr * cos(point) * 0.42 + sr * sin(point) * 0.94 - 0.17 * 0.42) * 0.9;
+        return min(d, max(star, abs(z) - 0.045)) * 0.75;
+    } },
+    snowman: { name: 'Snowman', tilt: [0.08, -0.45, 0], field(x, y, z) {
+        const ax = abs(x);
+        let d = blend(ball(x, y + 0.52, z, 0.42), ball(x, y - 0.02, z, 0.31), 0.06);
+        d = blend(d, ball(x, y - 0.42, z, 0.23), 0.05);
+        d = min(d, max(hypot(x, z) - 0.27, abs(y - 0.58) - 0.022));          // hat brim
+        d = min(d, max(hypot(x, z) - 0.175, abs(y - 0.74) - 0.17));          // hat
+        d = min(d, rod(x, y, z, 0, 0.42, 0.2, 0, 0.4, 0.47, 0.05, 0.008));   // carrot
+        d = min(d, ball(ax - 0.085, y - 0.49, z - 0.205, 0.032));            // eyes
+        for (const by of [0.13, 0, -0.13]) d = min(d, ball(x, y - by, z - 0.3, 0.036));  // buttons
+        d = min(d, rod(ax, y, z, 0.26, 0.08, 0, 0.72, 0.34, 0.06, 0.036, 0.024));        // arms
+        d = min(d, rod(ax, y, z, 0.58, 0.26, 0.04, 0.62, 0.42, 0.06, 0.024, 0.018));
+        return d * 0.8;
+    } },
     gyroid: { name: 'Coral Ball', tilt: [0.4, 0.5, 0], field(x, y, z) {
         const k = 6.2, g = sin(x * k) * cos(y * k) + sin(y * k) * cos(z * k) + sin(z * k) * cos(x * k);
         return max(ball(x, y, z, 0.94), (abs(g) - 0.55) / k * 0.6);

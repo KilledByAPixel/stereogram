@@ -13,7 +13,7 @@
 //
 //   1. conditionDepth  sharpen silhouettes that were blurred by antialiasing
 //   2. linkRow         find the links, dropping points only one eye can see
-//   3. threadRow       follow links into threads; revealed gaps start new ones
+//   3. threadRow       follow links into threads; findGaps marks where new ones start
 //   4. bakeTile        paint one repeat of artwork (see patterns.js)
 //   5. hideSplices     tuck the joins where they show least
 //   6. weaveRow        spread the object's own light and color along threads
@@ -35,6 +35,57 @@ export function separation(depth, repeat, depthScale) {
     return repeat * (EYE_SPAN - 1 / (far + (near - far) * depth));
 }
 
+// True when everything touching a pixel is within `tolerance` of it. Most of a
+// depth map is like this, so it is the way to skip work.
+const isFlat = (depth, i, w, tolerance) => {
+    const d = depth[i];
+    return Math.abs(depth[i - 1] - d) < tolerance && Math.abs(depth[i + 1] - d) < tolerance &&
+        Math.abs(depth[i - w] - d) < tolerance && Math.abs(depth[i + w] - d) < tolerance &&
+        Math.abs(depth[i - w - 1] - d) < tolerance && Math.abs(depth[i - w + 1] - d) < tolerance &&
+        Math.abs(depth[i + w - 1] - d) < tolerance && Math.abs(depth[i + w + 1] - d) < tolerance;
+};
+
+// Depth maps often arrive dithered, compressed, or with only a few grey levels.
+// In a picture that is invisible, but here every stray pixel is a hole or spike
+// in the surface and every grey step is a terrace.
+function cleanDepth(depth, w, h) {
+    // Replace specks by the local median. Bigger jumps are left alone, since
+    // those are real detail rather than noise.
+    const out = new Float32Array(depth), samples = new Float32Array(25);
+    for (let y = 2; y < h - 2; y++)
+        for (let x = 2; x < w - 2; x++) {
+            const i = y * w + x;
+            if (isFlat(depth, i, w, 0.012)) continue;
+            for (let dy = -2, n = 0; dy <= 2; dy++)
+                for (let dx = -2; dx <= 2; dx++) samples[n++] = depth[i + dy * w + dx];
+            const median = samples.sort()[12];
+            if (Math.abs(median - depth[i]) < 0.15) out[i] = median;
+        }
+
+    // Smooth out the steps. Samples are used in opposite pairs, and only while
+    // both stay near the center value, so slopes and edges keep their shape.
+    const reach = 5, stride = Math.max(1, Math.round(w / 1280)), near = 0.035;
+    let from = out, to = depth;
+    for (let pass = 0; pass < 4; pass++) {
+        const step = (pass & 1 ? w : 1) * stride;
+        for (let y = 0, i = 0; y < h; y++)
+            for (let x = 0; x < w; x++, i++) {
+                const d = from[i];
+                const room = pass & 1 ? Math.min(y, h - 1 - y) : Math.min(x, w - 1 - x);
+                const last = Math.min(reach, room / stride | 0);
+                let sum = d, n = 1;
+                for (let k = 1; k <= last; k++) {
+                    const a = from[i - k * step], b = from[i + k * step];
+                    if (Math.abs(a - d) > near || Math.abs(b - d) > near) break;
+                    sum += a + b; n += 2;
+                }
+                to[i] = sum / n;
+            }
+        [from, to] = [to, from];
+    }
+    return from;
+}
+
 // Antialiased or resized depth maps have in-between values along silhouettes,
 // which would stand in space as a flimsy wall joining object to background.
 // Push those pixels to whichever side they are closest to.
@@ -44,17 +95,14 @@ export function conditionDepth(source, w, h, invert) {
         const d = clamp(source[i] || 0);
         depth[i] = invert ? 1 - d : d;
     }
+    depth = cleanDepth(depth, w, h);
     const passes = Math.max(2, Math.round(w / 960));
     for (let pass = 0; pass < passes; pass++) {
         const out = new Float32Array(depth);
         for (let y = 1; y < h - 1; y++)
             for (let x = 1; x < w - 1; x++) {
                 const i = y * w + x, d = depth[i];
-                // Nearly every pixel is nowhere near an edge, so skip those fast.
-                if (Math.abs(depth[i - 1] - d) < 0.03 && Math.abs(depth[i + 1] - d) < 0.03 &&
-                    Math.abs(depth[i - w] - d) < 0.03 && Math.abs(depth[i + w] - d) < 0.03 &&
-                    Math.abs(depth[i - w - 1] - d) < 0.03 && Math.abs(depth[i - w + 1] - d) < 0.03 &&
-                    Math.abs(depth[i + w - 1] - d) < 0.03 && Math.abs(depth[i + w + 1] - d) < 0.03) continue;
+                if (isFlat(depth, i, w, 0.03)) continue;
                 let lo = d, hi = d;
                 for (let dy = -w; dy <= w; dy += w)
                     for (let dx = -1; dx <= 1; dx++) {
@@ -162,6 +210,20 @@ function linkRow(sep, w, sepR, sepL, linkR, linkL, offset) {
 ///////////////////////////////////////////////////////////////////////////////
 // THREADS
 
+// Mark the pixels in a row that have no partner toward the center: background
+// that only one eye can see, revealed beside something nearer. Returns the
+// length of the central strip, which has no partners by definition. It is short
+// of a full repeat when something near is at the center.
+function findGaps(w, repeat, sepR, linkR, linkL, gap, offset) {
+    const origin = (w - repeat) >> 1;
+    const hasInner = (i) => linkR[offset + i] && i - sepR[offset + i] >= origin;
+    let end = origin;
+    while (end < w && !hasInner(end)) end++;
+    for (let i = end; i < w; i++) gap[offset + i] = hasInner(i) ? 0 : 1;
+    for (let i = 0; i < origin; i++) gap[offset + i] = linkL[offset + i] ? 0 : 1;
+    return end - origin;
+}
+
 // Give every pixel in a row its artwork coordinate u, so that linked pixels
 // differ by exactly one repeat and therefore show the same thing.
 //
@@ -169,17 +231,13 @@ function linkRow(sep, w, sepR, sepL, linkR, linkL, offset) {
 // links outward from it. Starting at the center means distortion caused by the
 // object builds up half as far, and evenly on both sides.
 //
-// Pixels with no partner toward the center are background that only one eye can
-// see, revealed beside something nearer. Classic methods fill those by smearing
-// or recopying nearby pattern, and that is where false echoes come from: the
-// copy repeats at the wrong distance and then propagates across the row. Here
-// they start new threads with artwork from elsewhere in the tile (layer 1).
-//
-// Returns the length of the central strip, which is short of a full repeat when
-// something near is at the center.
-function threadRow(w, repeat, sepR, sepL, linkR, linkL, u, layer, offset) {
+// Classic methods fill gaps by smearing or recopying nearby pattern, and that is
+// where false echoes come from: the copy repeats at the wrong distance and then
+// propagates across the row. Here gaps start new threads with artwork from
+// elsewhere in the tile (layer 1).
+function threadRow(w, h, repeat, strip, sepR, sepL, gap, u, layer, offset) {
     const origin = (w - repeat) >> 1;
-    const minFresh = Math.max(2, repeat * 0.02);
+    const minFresh = repeat * 0.09, y = offset / w;
 
     const follow = (p, at, hop) => {
         const a = offset + Math.floor(at), t = at - Math.floor(at);
@@ -189,36 +247,43 @@ function threadRow(w, repeat, sepR, sepL, linkR, linkL, u, layer, offset) {
         u[p] = (joined ? u[a] + slope * t : u[near]) + hop;
         layer[p] = layer[near];
     };
-    // Slivers are too thin to hold artwork, so they just continue the pattern.
+    // Average width of a gap over a few rows. Along a nearly level edge a gap can
+    // be many pixels wide yet only one row tall, and that should count as thin.
+    const thickness = (lo, hi) => {
+        const REACH = 3, x0 = Math.max(0, lo - 2), x1 = Math.min(w - 1, hi + 2);
+        const y0 = Math.max(0, y - REACH), y1 = Math.min(h - 1, y + REACH);
+        let sum = 0;
+        for (let row = y0 * w; row <= y1 * w; row += w)
+            for (let x = x0; x <= x1; x++) sum += gap[row + x];
+        return sum / (y1 - y0 + 1);
+    };
+    // Gaps too thin to hold artwork would show as stray lines, so they carry on
+    // the pattern beside them, or above them if they run sideways.
     const reveal = (from, to, inner, step) => {
-        const fresh = Math.abs(to - from) >= minFresh;
+        const lo = Math.min(from, to - step), hi = Math.max(from, to - step);
+        const fresh = thickness(lo, hi) >= minFresh, sideways = y > 0 && hi - lo > 2;
         for (let i = from; i !== to; i += step) {
             const p = offset + i;
-            u[p] = fresh ? i - origin : u[offset + inner] + i - inner;
-            layer[p] = fresh ? 1 : layer[offset + inner];
+            if (fresh) { u[p] = i - origin; layer[p] = 1; }
+            else if (sideways) { u[p] = u[p - w]; layer[p] = layer[p - w]; }
+            else { u[p] = u[offset + inner] + i - inner; layer[p] = layer[offset + inner]; }
         }
     };
 
-    const hasInner = (i) => linkR[offset + i] && i - sepR[offset + i] >= origin;
-    let i = origin;
-    for (; i < w && !hasInner(i); i++) {
-        u[offset + i] = i - origin;
-        layer[offset + i] = 0;
-    }
-    const strip = i - origin;
-    while (i < w) {
-        if (hasInner(i)) { follow(offset + i, i - sepR[offset + i], repeat); i++; continue; }
+    const end = origin + strip;
+    for (let i = origin; i < end; i++) { u[offset + i] = i - origin; layer[offset + i] = 0; }
+    for (let i = end; i < w;) {
+        if (!gap[offset + i]) { follow(offset + i, i - sepR[offset + i], repeat); i++; continue; }
         const from = i;
-        while (i < w && !hasInner(i)) i++;
+        while (i < w && gap[offset + i]) i++;
         reveal(from, i, from - 1, 1);
     }
-    for (i = origin - 1; i >= 0;) {
-        if (linkL[offset + i]) { follow(offset + i, i + sepL[offset + i], -repeat); i--; continue; }
+    for (let i = origin - 1; i >= 0;) {
+        if (!gap[offset + i]) { follow(offset + i, i + sepL[offset + i], -repeat); i--; continue; }
         const from = i;
-        while (i >= 0 && !linkL[offset + i]) i--;
+        while (i >= 0 && gap[offset + i]) i--;
         reveal(from, i, from + 1, -1);
     }
-    return strip;
 }
 
 // Where the repeat is squeezed below full width, a slice of the artwork has to
@@ -350,15 +415,17 @@ export function renderStereogram(job, onProgress = () => {}) {
 
     const sepR = new Float32Array(count), sepL = new Float32Array(count);
     const linkR = new Uint8Array(count), linkL = new Uint8Array(count);
-    const u = new Float32Array(count), layer = new Uint8Array(count);
+    const u = new Float32Array(count), layer = new Uint8Array(count), gap = new Uint8Array(count);
     const sep = new Float32Array(w), strips = new Int32Array(h);
     for (let y = 0; y < h; y++) {
         const offset = y * w;
         for (let x = 0; x < w; x++)
             sep[x] = separation(depth[offset + x], repeat, params.depthScale);
         linkRow(sep, w, sepR, sepL, linkR, linkL, offset);
-        strips[y] = threadRow(w, repeat, sepR, sepL, linkR, linkL, u, layer, offset);
+        strips[y] = findGaps(w, repeat, sepR, linkR, linkL, gap, offset);
     }
+    for (let y = 0; y < h; y++)
+        threadRow(w, h, repeat, strips[y], sepR, sepL, gap, u, layer, y * w);
     onProgress(0.3);
 
     const tile = bakeTile(params, repeat, h, { depth, w, h, image: job.patternImage });
