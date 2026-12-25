@@ -13,13 +13,12 @@
 //
 //   1. conditionDepth  sharpen silhouettes that were blurred by antialiasing
 //   2. linkRow         find the links, dropping points only one eye can see
-//   3. threadRow       follow links into threads; findGaps marks where new ones start
-//   4. bakeTile        paint one repeat of artwork (see patterns.js)
-//   5. hideSplices     tuck the joins where they show least
-//   6. weaveRow        spread the object's own light and color along threads
-//   7. compose         put it all together, antialiased
+//   3. traceThreads    follow the links and number the threads
+//   4. paintThreads    paint artwork straight onto them (see patterns.js)
+//   5. weaveRow        spread the object's own light and color along threads
+//   6. compose         put it all together, antialiased
 
-import { bakeTile } from './patterns.js';
+import { paintThreads } from './patterns.js';
 
 const clamp = (v, min=0, max=1) => v < min ? min : v > max ? max : v;
 
@@ -212,117 +211,89 @@ function linkRow(sep, w, sepR, sepL, linkR, linkL, offset) {
 ///////////////////////////////////////////////////////////////////////////////
 // THREADS
 
-// Mark the pixels in a row that have no partner toward the center: background
-// that only one eye can see, revealed beside something nearer. Returns the
-// length of the central strip, which has no partners by definition. It is short
-// of a full repeat when something near is at the center.
-function findGaps(w, repeat, sepR, linkR, linkL, gap, offset) {
-    const origin = (w - repeat) >> 1;
-    const hasInner = (i) => linkR[offset + i] && i - sepR[offset + i] >= origin;
-    let end = origin;
-    while (end < w && !hasInner(end)) end++;
-    for (let i = end; i < w; i++) gap[offset + i] = hasInner(i) ? 0 : 1;
-    for (let i = 0; i < origin; i++) gap[offset + i] = linkL[offset + i] ? 0 : 1;
-    return end - origin;
-}
-
-// Give every pixel in a row its artwork coordinate u, so that linked pixels
-// differ by exactly one repeat and therefore show the same thing.
+// Follow the links in every row and give each thread a number, so that all the
+// pixels on it can share one color. Works on a grid `fine` times finer than the
+// picture across, which keeps slopes smooth and edges antialiased.
 //
-// The central strip shows the artwork untouched and everything else follows the
+// The central strip starts one thread per column and everything else follows the
 // links outward from it. Starting at the center means distortion caused by the
 // object builds up half as far, and evenly on both sides.
 //
-// Classic methods fill gaps by smearing or recopying nearby pattern, and that is
-// where false echoes come from: the copy repeats at the wrong distance and then
-// propagates across the row. Here gaps start new threads with artwork from
-// elsewhere in the tile (layer 1).
-function threadRow(w, h, repeat, strip, sepR, sepL, gap, u, layer, offset) {
-    const origin = (w - repeat) >> 1;
-    const minFresh = repeat * 0.09, y = offset / w;
+// Classic methods fill the gaps beside an object by smearing or recopying nearby
+// pattern, and that is where false echoes come from: the copy repeats at the wrong
+// distance and then propagates across the row. Here a gap starts new threads.
+function traceThreads(depth, w, h, repeat, depthScale, fine) {
+    const W = w * fine, P = repeat * fine, origin = (W - P) >> 1;
+    const sep = new Float32Array(W), sepR = new Float32Array(W), sepL = new Float32Array(W);
+    const linkR = new Uint8Array(W), linkL = new Uint8Array(W);
+    const hop = new Int16Array(W * h), gap = new Uint8Array(W * h), ends = new Int32Array(h);
+    const across = new Float32Array(w);
+    for (let y = 0; y < h; y++) {
+        const offset = y * W;
+        for (let x = 0; x < w; x++) across[x] = separation(depth[y * w + x], P, depthScale);
+        for (let i = 0; i < W; i++) {
+            const at = clamp((i + 0.5) / fine - 0.5, 0, w - 1), x = Math.min(w - 2, at | 0);
+            sep[i] = across[x] + (across[x + 1] - across[x]) * (at - x);
+        }
+        linkRow(sep, W, sepR, sepL, linkR, linkL, 0);
+        const hasInner = (i) => linkR[i] && i - sepR[i] >= origin;
+        let end = origin;
+        while (end < W && !hasInner(end)) end++;
+        ends[y] = end;
+        for (let i = end; i < W; i++)
+            if (hasInner(i)) hop[offset + i] = -Math.max(1, Math.round(sepR[i])); else gap[offset + i] = 1;
+        for (let i = 0; i < origin; i++)
+            if (linkL[i]) hop[offset + i] = Math.max(1, Math.round(sepL[i])); else gap[offset + i] = 1;
+    }
 
-    const follow = (p, at, hop) => {
-        const a = offset + Math.floor(at), t = at - Math.floor(at);
-        const near = t < 0.5 ? a : a + 1;
-        const slope = u[a + 1] - u[a];
-        const joined = layer[a] === layer[a + 1] && slope > 0 && slope < 3;
-        u[p] = (joined ? u[a] + slope * t : u[near]) + hop;
-        layer[p] = layer[near];
+    const ids = new Int32Array(W * h);
+    let roots = new Int32Array(W * h >> 2), count = 0;
+    const start = (p) => {
+        if (count === roots.length) { const more = new Int32Array(count * 2); more.set(roots); roots = more; }
+        roots[count] = p; ids[p] = count++;
     };
     // Average width of a gap over a few rows. Along a nearly level edge a gap can
     // be many pixels wide yet only one row tall, and that should count as thin.
-    const thickness = (lo, hi) => {
-        const REACH = 3, x0 = Math.max(0, lo - 2), x1 = Math.min(w - 1, hi + 2);
-        const y0 = Math.max(0, y - REACH), y1 = Math.min(h - 1, y + REACH);
+    const minFresh = P * 0.04;
+    const thickness = (y, lo, hi) => {
+        const x0 = Math.max(0, lo - 2 * fine), x1 = Math.min(W - 1, hi + 2 * fine);
+        const y0 = Math.max(0, y - 3), y1 = Math.min(h - 1, y + 3);
         let sum = 0;
-        for (let row = y0 * w; row <= y1 * w; row += w)
-            for (let x = x0; x <= x1; x++) sum += gap[row + x];
+        for (let row = y0; row <= y1; row++)
+            for (let x = x0; x <= x1; x++) sum += gap[row * W + x];
         return sum / (y1 - y0 + 1);
     };
-    // Gaps too thin to hold artwork would show as stray lines, so they carry on
-    // the pattern beside them, or above them if they run sideways.
-    const reveal = (from, to, inner, step) => {
-        const lo = Math.min(from, to - step), hi = Math.max(from, to - step);
-        const fresh = thickness(lo, hi) >= minFresh, sideways = y > 0 && hi - lo > 2;
-        for (let i = from; i !== to; i += step) {
-            const p = offset + i;
-            if (fresh) { u[p] = i - origin; layer[p] = 1; }
-            else if (sideways) { u[p] = u[p - w]; layer[p] = layer[p - w]; }
-            else { u[p] = u[offset + inner] + i - inner; layer[p] = layer[offset + inner]; }
-        }
-    };
-
-    const end = origin + strip;
-    for (let i = origin; i < end; i++) { u[offset + i] = i - origin; layer[offset + i] = 0; }
-    for (let i = end; i < w;) {
-        if (!gap[offset + i]) { follow(offset + i, i - sepR[offset + i], repeat); i++; continue; }
-        const from = i;
-        while (i < w && gap[offset + i]) i++;
-        reveal(from, i, from - 1, 1);
-    }
-    for (let i = origin - 1; i >= 0;) {
-        if (!gap[offset + i]) { follow(offset + i, i + sepL[offset + i], -repeat); i--; continue; }
-        const from = i;
-        while (i >= 0 && gap[offset + i]) i--;
-        reveal(from, i, from + 1, -1);
-    }
-}
-
-// Where the repeat is squeezed below full width, a slice of the artwork has to
-// go. Rather than always chopping off the end, which leaves a hard edge in every
-// repeat, find the winding path down the tile where the art on both sides of
-// the missing slice matches best (image quilting, by dynamic programming).
-function hideSplices({ data, tw, th }, repeat, strips) {
-    const h = strips.length, scale = tw / repeat, REACH = 2;
-    const from = new Int8Array(h * repeat), cuts = new Int32Array(h);
-    let cost = new Float32Array(repeat), next = new Float32Array(repeat);
     for (let y = 0; y < h; y++) {
-        const strip = Math.min(repeat, strips[y]), skip = repeat - strip;
-        const row = Math.floor(y * scale) % th * tw;
-        for (let x = 0; x < repeat; x++) {
-            let best = Infinity, step = 0;
-            for (let d = -REACH; d <= REACH; d++) {
-                const c = cost[x + d] + Math.abs(d) * 0.01;
-                if (c < best) { best = c; step = d; }
+        const offset = y * W;
+        // Gaps too thin to hold artwork would show as stray lines, so they carry on
+        // the pattern beside them, or above them if they run sideways.
+        const reveal = (from, to, step) => {
+            const lo = Math.min(from, to - step), hi = Math.max(from, to - step);
+            const thick = thickness(y, lo, hi), fresh = thick >= minFresh;
+            const sideways = y > 0 && hi - lo > thick * 2;
+            const inner = offset + from - step;
+            for (let i = from; i !== to; i += step) {
+                const p = offset + i;
+                if (fresh) start(p);
+                else if (sideways) ids[p] = ids[p - W];
+                else ids[p] = ids[roots[ids[inner]] + p - inner];
             }
-            let miss = 1e3;
-            if (x > 1 && x < strip) {
-                const a = (row + Math.floor(x * scale)) * 3;
-                const b = (row + Math.floor((x + skip) * scale)) * 3;
-                miss = Math.abs(data[a] - data[b]) + Math.abs(data[a + 1] - data[b + 1]) +
-                    Math.abs(data[a + 2] - data[b + 2]);
+        };
+        const walk = (from, to, step) => {
+            for (let i = from; i !== to;) {
+                const p = offset + i;
+                if (!gap[p]) { ids[p] = ids[p + hop[p]]; i += step; continue; }
+                const first = i;
+                while (i !== to && gap[offset + i]) i += step;
+                reveal(first, i, step);
             }
-            next[x] = best + miss;
-            from[y * repeat + x] = step;
-        }
-        [cost, next] = [next, cost];
+        };
+        for (let i = origin; i < ends[y]; i++) start(offset + i);
+        walk(ends[y], W, 1);
+        walk(origin - 1, -1, -1);
     }
-    let x = cost.indexOf(cost.reduce((a, b) => Math.min(a, b)));
-    for (let y = h; y--;) {
-        cuts[y] = x;
-        x = clamp(x + from[y * repeat + x], 0, repeat - 1);
-    }
-    return cuts;
+    roots = roots.slice(0, count);
+    return { ids, roots, count, W, w, h, fine, repeat, origin, ends };
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -407,36 +378,54 @@ export function recommendDepth(source, w, h, params) {
 ///////////////////////////////////////////////////////////////////////////////
 // RENDER
 
+// Pass the same `cache` object with every job that has the same depth map, and only
+// the stages that a change affects are done again.
 export function renderStereogram(job, onProgress = () => {}) {
     const { width: w, height: h, params } = job;
     const count = w * h;
     const repeat = Math.round(w / params.repeatCount);
 
-    const depth = conditionDepth(job.depth, w, h, params.invert);
+    const cache = job.cache || {};
+    const stage = (name, inputs, work) => {
+        const key = JSON.stringify(inputs);
+        if (cache[name]?.key !== key) {
+            cache[name] = null;  // let go of the old one first
+            cache[name] = { key, result: work() };
+        }
+        return cache[name].result;
+    };
+
+    const depth = stage('depth', [params.invert], () => conditionDepth(job.depth, w, h, params.invert));
     onProgress(0.05);
 
-    const sepR = new Float32Array(count), sepL = new Float32Array(count);
-    const linkR = new Uint8Array(count), linkL = new Uint8Array(count);
-    const u = new Float32Array(count), layer = new Uint8Array(count), gap = new Uint8Array(count);
-    const sep = new Float32Array(w), strips = new Int32Array(h);
-    for (let y = 0; y < h; y++) {
-        const offset = y * w;
-        for (let x = 0; x < w; x++)
-            sep[x] = separation(depth[offset + x], repeat, params.depthScale);
-        linkRow(sep, w, sepR, sepL, linkR, linkL, offset);
-        strips[y] = findGaps(w, repeat, sepR, linkR, linkL, gap, offset);
-    }
-    for (let y = 0; y < h; y++)
-        threadRow(w, h, repeat, strips[y], sepR, sepL, gap, u, layer, y * w);
+    const shape = [params.invert, repeat, params.depthScale];
+    const { sepR, sepL, linkR, linkL } = stage('links', shape, () => {
+        const sepR = new Float32Array(count), sepL = new Float32Array(count);
+        const linkR = new Uint8Array(count), linkL = new Uint8Array(count);
+        const sep = new Float32Array(w);
+        for (let y = 0; y < h; y++) {
+            const offset = y * w;
+            for (let x = 0; x < w; x++)
+                sep[x] = separation(depth[offset + x], repeat, params.depthScale);
+            linkRow(sep, w, sepR, sepL, linkR, linkL, offset);
+        }
+        return { sepR, sepL, linkR, linkL };
+    });
+    const fine = clamp(Math.round(320 / repeat), 2, 4);
+    const threads = stage('threads', shape, () => traceThreads(depth, w, h, repeat, params.depthScale, fine));
     onProgress(0.3);
 
-    const tile = bakeTile(params, repeat, h, { depth, w, h, image: job.patternImage });
-    onProgress(0.6);
-
-    const cuts = hideSplices(tile, repeat, strips);
+    // Everything but the object's own light and color goes into the paint.
+    const { glow: _, depthColor: __, ...art } = params;
+    const { data, down, near, far } = stage('paint', [art, job.patternVersion], () => {
+        const lift = params.relief &&
+            blur(depth, w, h, repeat * 0.05).map(v => v * params.relief * repeat * 1.5);
+        return paintThreads(threads, params, { depth, w, h, lift, image: job.patternImage });
+    });
+    onProgress(0.7);
 
     // Everything the object adds to the pattern.
-    let light = null, warmth = null, lift = null;
+    let light = null, warmth = null;
     const tmp = {};
     for (const name of ['want', 'right', 'rightN', 'left', 'leftN'])
         tmp[name] = new Float32Array(w + 1);
@@ -448,51 +437,21 @@ export function renderStereogram(job, onProgress = () => {}) {
     };
     // Depth perception runs mostly on brightness, so light is held tightly to
     // the threads while color, which the eyes blend happily, is left looser.
-    // Displacement gets no slack at all: moving one eye's image up or down
-    // relative to the other breaks fusion.
     if (params.glow) light = weave(lightSurface(depth, w, h, repeat), 0.8);
     if (params.depthColor) warmth = weave(depth, 0.6);
-    if (params.relief)
-        lift = weave(blur(depth, w, h, repeat * 0.05), 1);
     onProgress(0.75);
 
-    // Compose. The tile is stored at `ss` samples per pixel and averaged over
-    // each pixel's footprint, so compressed pattern doesn't alias.
+    // Compose, averaging the fine samples inside each pixel.
     const pixels = new Uint8ClampedArray(count * 4);
-    const { data, tw, th, ss, near, far } = tile;
-    const across = 4, down = ss;
-    const glow = params.glow * 1.1, tint = params.depthColor * 0.75;
-    const liftScale = params.relief * repeat * 1.5 * ss;
-    const wrapU = tw / repeat, freshShift = th >> 1;
-    for (let y = 0, p = 0; y < h; y++) {
-        // Artwork past the splice moves over by the missing slice. Samples beyond
-        // the end of the strip came from left of its start and need no shift.
-        const cut = cuts[y], skip = Math.max(0, repeat - strips[y]), end = strips[y] + 1.5;
+    const glow = params.glow * 1.1, tint = params.depthColor * 0.75, { ids } = threads;
+    const n = 255 / (fine * down), size = down * 3;
+    for (let y = 0, p = 0, f = 0; y < h; y++) {
         for (let x = 0; x < w; x++, p++) {
-            // Slope of u on each side of the pixel, ignoring seams.
-            const here = u[p];
-            let before = x ? here - u[p - 1] : 1, after = x < w - 1 ? u[p + 1] - here : 1;
-            const okBefore = before > 0 && before < 3 && x && layer[p] === layer[p - 1];
-            const okAfter = after > 0 && after < 3 && x < w - 1 && layer[p] === layer[p + 1];
-            if (!okBefore) before = okAfter ? after : 1;
-            if (!okAfter) after = before;
-
-            const shift = (layer[p] ? freshShift : 0) + (lift ? lift[p] * liftScale : 0);
             let r = 0, g = 0, b = 0;
-            for (let k = 0; k < across; k++) {
-                const o = (k + 0.5) / across - 0.5;
-                let at = (here + o * (o < 0 ? before : after)) % repeat;
-                if (at < 0) at += repeat;
-                if (at >= cut && at < end && !layer[p]) at += skip;
-                const tu = Math.floor(at * wrapU) % tw;
-                for (let j = 0; j < down; j++) {
-                    let tv = Math.floor(y * ss + j + shift) % th;
-                    if (tv < 0) tv += th;
-                    const q = (tv * tw + tu) * 3;
+            for (let k = 0; k < fine; k++)
+                for (let q = ids[f++] * size, end = q + size; q < end; q += 3) {
                     r += data[q]; g += data[q + 1]; b += data[q + 2];
                 }
-            }
-            const n = 255 / (across * down);
             r *= n; g *= n; b *= n;
 
             if (warmth) {
@@ -509,6 +468,5 @@ export function renderStereogram(job, onProgress = () => {}) {
             pixels[q] = r; pixels[q + 1] = g; pixels[q + 2] = b; pixels[q + 3] = 255;
         }
     }
-    onProgress(1);
     return { pixels, width: w, height: h, repeat };
 }

@@ -9,14 +9,15 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 ## Features
 
 ### Depth sources
-- Built-in objects: rubber duck, torus knot, ringed planet, heart, gears, coral ball, Christmas tree, snowman
+- Built-in objects: rubber duck, shark, torus knot, ringed planet, heart, gears, coral ball, Christmas tree, snowman
 - Built-in depth maps: box frame, sphere, ring, pyramid, waves
 - 3D text with selectable font, wrapped to fill the picture
+- **Backdrops** put a bowl, ripples, waves or a sea floor behind the object instead of a flat wall
 - Upload your own grayscale depth map (drag-and-drop onto the canvas); dithering, compression noise and banding are cleaned up automatically
 
 ### Pattern styles
 - **Mini Objects** builds the pattern out of tiny copies of whatever is hidden in it, including your own depth maps and text
-- Liquid silk, leaves, blossoms, gems, stars, hearts, snowflakes and mosaic
+- Liquid silk, leaves, blossoms, gems, fish, stars, hearts, snowflakes and mosaic
 - Gradient, warped and pixelated noise, random dots, checkerboard
 - Upload your own tileable image
 - Ten color palettes, plus random ones generated from the seed
@@ -49,8 +50,8 @@ If the shape is hard to see, turn up **Object Light** and **Depth Color**. For a
 When you fuse a stereogram, each point on the hidden surface is seen at two places in the image, one per eye. Link all of those pairs together and every row of pixels separates into *threads*: chains that hop across the image, one hop per repeat. The 3D shape depends only on how the threads are linked. What color each thread is doesn't matter, as long as it is the same all the way along.
 
 1. **Link.** Work out what each eye sees at every pixel, and keep only the links both eyes agree on.
-2. **Thread.** Follow the links outward from the center of the image. Beside a near object there is always some background that only one eye can see. Filling that with a copy of nearby pattern causes false echoes, so it gets fresh artwork from another part of the tile. Gaps too thin to hold artwork just continue the pattern around them.
-3. **Paint.** Draw one repeat of artwork. Where a near object squeezes the repeat, a slice has to be removed, and the join is hidden along the path where it shows least.
+2. **Thread.** Follow the links outward from the center of the image. Beside a near object there is always some background that only one eye can see. Filling that with a copy of nearby pattern causes false echoes, so it starts new threads of its own. Gaps too thin to hold artwork just continue the pattern around them.
+3. **Paint.** Put artwork straight onto the threads: paint one fish at one spot in the picture, and it appears at every other copy of the threads it touches. The object's edge would cut some of those copies in half, so the front layer looks for spots where every copy stays whole. Smooth patterns are blended across the cuts instead.
 4. **Weave.** Spread the object's own light and color along the threads. Brightness is held close to constant on each thread because depth perception relies on it, while color is allowed to vary more.
 
 The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
@@ -58,5 +59,6 @@ The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwor
 ## Examples
 
 ![A ringed planet hidden in gems](images/planet.jpg)
+![A shark hidden in a school of fish](images/shark.jpg)
 ![A torus knot hidden in leaves](images/knot.jpg)
 ![A coral ball hidden in liquid silk](images/coral.jpg)

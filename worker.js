@@ -4,9 +4,9 @@
 // kept between jobs, since most changes only touch the pattern.
 
 import { blur, recommendDepth, renderStereogram } from './engine.js';
-import { renderSubject } from './subjects.js';
+import { addBackdrop, renderSubject } from './subjects.js';
 
-let depth = null, width = 0, height = 0, patternImage = null;
+let depth = null, width = 0, height = 0, patternImage = null, patternVersion = 0, cache = {};
 
 // Round flat lettering into a pillow, so it has shape as well as height.
 function puff(mask) {
@@ -19,14 +19,16 @@ const handlers = {
         ({ width, height } = job);
         depth = job.subject ? renderSubject(job.subject, width, height)
             : job.puff ? puff(job.depth) : job.depth;
+        cache = {};
+        depth = addBackdrop(depth, job.backdrop, width, height);
         postMessage({ type: 'depth', depth, width, height });
     },
-    patternImage(job) { patternImage = job.image; },
+    patternImage(job) { patternImage = job.image; patternVersion++; },
     auto({ params }) {
         postMessage({ type: 'auto', value: recommendDepth(depth, width, height, params) });
     },
     render({ params }) {
-        const result = renderStereogram({ depth, width, height, params, patternImage },
+        const result = renderStereogram({ depth, width, height, params, patternImage, patternVersion, cache },
             (value) => postMessage({ type: 'progress', value }));
         postMessage({ type: 'done', ...result }, [result.pixels.buffer]);
     },

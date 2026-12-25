@@ -3,16 +3,29 @@
 ///////////////////////////////////////////////////////////////////////////////
 // PATTERNS
 //
-// Each pattern paints one repeat of artwork into a tile that wraps both ways.
-// Good stereogram art needs detail everywhere (flat areas carry no depth), no
+// Artwork is painted onto threads (see engine.js): a color goes down at one spot
+// in the picture and appears at every other copy of the threads it touches. Good
+// stereogram art needs detail everywhere (flat areas carry no depth), no
 // self-similarity within a repeat (lookalikes cause false matches), and a wide
 // range of feature sizes.
+//
+// A "cloth" is the set of threads being painted. Each thread has `down` samples,
+// stacked vertically within its pixel, and `data` holds their colors.
 
 const clamp = (v, min=0, max=1) => v < min ? min : v > max ? max : v;
 const mod = (a, b) => ((a % b) + b) % b;
 const mix = (a, b, t) => a + (b - a) * t;
 const hypot = (x, y) => Math.sqrt(x * x + y * y);  // Math.hypot is very slow
 const smooth = (a, b, v) => { v = clamp((v - a) / (b - a)); return v * v * (3 - 2 * v); };
+
+function shuffled(count, random) {
+    const list = Uint32Array.from({ length: count }, (_, i) => i);
+    for (let i = count - 1; i > 0; i--) {
+        const j = random(i + 1) | 0, t = list[i];
+        list[i] = list[j]; list[j] = t;
+    }
+    return list;
+}
 
 export function makeRandom(seed) {  // mulberry32
     let s = seed | 0;
@@ -208,6 +221,24 @@ const SHAPES = {
         const flake = 1 - smooth(-0.02, 0.03, d);
         return [0.35 * Math.sqrt(1 - r * r) + 0.12 * flake, -0.22 + 0.75 * flake];
     },
+    fish: (x, y) => {
+        // Swims left, with a forked tail, fins and a stripe or two.
+        const bend = y - 0.06 * Math.sin(x * 3), t = (x + 0.95) / 1.35;
+        const half = t > 0 && t < 1 ? 0.4 * Math.sin(Math.PI * t ** 0.75) ** 0.8 + 0.05 * t : 0;
+        const eye = hypot(x + 0.62, y + 0.1);
+        if (eye < 0.085) return [0.42, eye < 0.05 ? -0.9 : 0.6];
+        if (half && Math.abs(bend) < half) {
+            const v = bend / half, gill = Math.exp(-(((x + 0.36 - 0.12 * v * v) * 24) ** 2));
+            const stripe = smooth(0.35, 0.65, 0.5 + 0.5 * Math.sin(x * 11 + 1.2));
+            return [0.42 * Math.sqrt(1 - v * v * 0.92) - 0.05 * gill, 0.2 * v + (x > -0.3 ? 0.2 * stripe : 0)];
+        }
+        const along = (x - 0.3) / 0.62, flare = 0.08 + 0.42 * along;          // tail
+        if (along > 0 && along < 0.72 + 0.28 * Math.abs(bend) / flare && Math.abs(bend) < flare)
+            return [0.14 + 0.04 * Math.cos(bend * 40 / (0.4 + along)), -0.16];
+        const top = -0.52 + 0.55 * (x + 0.05) ** 2;                            // back fin
+        if (x > -0.35 && x < 0.32 && bend < 0 && bend > top) return [0.16 + 0.03 * Math.cos(x * 60), -0.2];
+        return null;
+    },
     hearts: (x, y) => {
         x *= 1.2; y = -y * 1.2 + 0.12;
         const k = x * x + y * y - 1, f = k * k * k - x * x * y * y * y * 1.35;
@@ -242,148 +273,274 @@ function subjectShape({ depth, w, h }) {
     };
 }
 
-// Cover the tile with overlapping stamps, front to back, each lit and shadowed.
-function paintStamps(tile, shape, cell, random, palette, spin) {
-    const { data, tw, th } = tile;
-    const filled = new Uint8Array(tw * th);
-    let empty = tw * th;
-    // Draw big stamps last (at the back) so small ones stay visible on top.
-    const base = cell * 1.7, attempts = 60 * tw * th / (base * base);
-    let lastTone = 0;
-    for (let n = 0; n < attempts && empty > 0; n++) {
-        const late = clamp(n / (attempts * 0.12));
-        const radius = Math.max(2.5, base * mix(random(1, 0.5), random(1.5, 0.9), late));
-        const cx = random(tw), cy = random(th);
-        const angle = spin ? random(Math.PI * 2) : random(0.5, -0.5);
-        const ca = Math.cos(angle) / radius, sa = Math.sin(angle) / radius;
-        // Keep consecutive colors apart, and let deeper stamps sit darker.
+// Shapes are baked into a grid once: [height, tone, slope across, slope down] at
+// each point of the -1..1 square, with a height of -1 outside the shape.
+const BAKED = 512;
+function bakeShape(shape, radius) {
+    const out = new Float32Array(BAKED * BAKED * 4), e = 0.7 / radius;
+    for (let j = 0, q = 0; j < BAKED; j++)
+        for (let i = 0; i < BAKED; i++, q += 4) {
+            const x = (i + 0.5) * 2 / BAKED - 1, y = (j + 0.5) * 2 / BAKED - 1, hit = shape(x, y);
+            if (!hit) { out[q] = -1; continue; }
+            const across = shape(x + e, y), down = shape(x, y + e);
+            out[q] = hit[0]; out[q + 1] = hit[1];
+            out[q + 2] = ((across ? across[0] : -0.25) - hit[0]) / e;
+            out[q + 3] = ((down ? down[0] : -0.25) - hit[0]) / e;
+        }
+    return out;
+}
+
+// Cover the threads with overlapping stamps, front to back, each lit and shadowed.
+// Wherever the object's edge passes through one of a stamp's copies that copy gets
+// cut, so the front layer looks for spots where every copy is whole and lets the
+// edges fall between stamps.
+function paintStamps(cloth, shape, base, random, palette, spin) {
+    const { ids, roots, copy, count, W, w, h, fine, data, down, lift, maxLift, tears } = cloth;
+    const filled = new Uint8Array(count * down), owner = new Uint32Array(count * down), shadow = new Float32Array(count * down).fill(1);
+    const baked = bakeShape(shape, base);
+    let empty = count * down, stamps = 0, lastTone = random();
+    const at = (x, y) => {
+        const i = (x + 1) * BAKED / 2 | 0, j = (y + 1) * BAKED / 2 | 0;
+        return x <= -1 || y <= -1 || i >= BAKED || j >= BAKED ? -1 : (j * BAKED + i) * 4;
+    };
+
+    const stamp = (cx, cy, radius, angle, shade) => {
+        const cos = Math.cos(angle), sin = Math.sin(angle), scale = 1 / radius, number = ++stamps;
+        // Keep consecutive colors apart.
         const tone = lastTone = (lastTone + random(0.62, 0.24)) % 1;
-        const shade = mix(1.06, 0.62, late);
-        const reach = Math.ceil(radius * 1.42), e = 0.7 / radius;
-        for (let dy = -reach; dy <= reach; dy++) {
-            const row = mod(Math.floor(cy) + dy, th) * tw;
-            for (let dx = -reach; dx <= reach; dx++) {
-                const p = row + mod(Math.floor(cx) + dx, tw);
-                if (filled[p]) continue;
-                const x = dx * ca + dy * sa, y = dy * ca - dx * sa;
-                if (x < -1 || x > 1 || y < -1 || y > 1) continue;
-                const hit = shape(x, y);
-                if (!hit) continue;
-                filled[p] = 1; empty--;
-                // Slope in tile space, by stepping along tile axes.
-                const hx = shape(x + ca * radius * e, y - sa * radius * e);
-                const hy = shape(x + sa * radius * e, y + ca * radius * e);
-                const gx = ((hx ? hx[0] : -0.25) - hit[0]) / e, gy = ((hy ? hy[0] : -0.25) - hit[0]) / e;
+        const reach = radius * 1.42, FALL = 0.16;
+        const y0 = Math.max(0, Math.floor(cy - reach - maxLift)), y1 = Math.min(h - 1, Math.ceil(cy + reach * 1.15));
+        const x0 = Math.max(0, Math.floor((cx - reach) * fine)), x1 = Math.min(W - 1, Math.ceil((cx + reach * 1.1) * fine));
+        const paint = (id, dx, above) => {
+            for (let v = 0; v < down; v++) {
+                const slot = id * down + v;
+                if (filled[slot]) continue;
+                const dy = (above + (v + 0.5) / down) * scale;
+                const q = at(dx * cos + dy * sin, dy * cos - dx * sin);
+                if (q < 0 || baked[q] < 0) {
+                    // Shadow falls down and right onto whatever ends up behind.
+                    for (let far = FALL; far > 0.05; far /= 2) {
+                        const ox = dx - far * 0.7, oy = dy - far;
+                        const o = at(ox * cos + oy * sin, oy * cos - ox * sin);
+                        if (o >= 0 && baked[o] >= 0) shadow[slot] *= 0.8;
+                    }
+                    continue;
+                }
+                filled[slot] = 1; empty--; owner[slot] = number;
+                const gx = baked[q + 2] * cos - baked[q + 3] * sin, gy = baked[q + 2] * sin + baked[q + 3] * cos;
                 const inv = 1 / Math.sqrt(1 + gx * gx + gy * gy);
-                const lit = (0.5 * gx + 0.62 * gy + 0.6) * inv;
+                const lit = Math.max(0, (0.5 * gx + 0.62 * gy + 0.6) * inv);
                 const gloss = Math.max(0, (0.32 * gx + 0.4 * gy + 0.86) * inv) ** 24 * 0.4;
-                const at = Math.round(clamp(0.16 + 0.72 * tone + hit[1]) * LUT_SIZE) * 3;
-                const gain = shade * (0.42 + 0.85 * Math.max(0, lit));
+                const color = Math.round(clamp(0.16 + 0.72 * tone + baked[q + 1]) * LUT_SIZE) * 3;
+                const dim = Math.max(0.35, shadow[slot]), gain = shade * dim * (0.42 + 0.85 * lit);
                 for (let c = 0; c < 3; c++)
-                    data[p * 3 + c] = palette.lut[at + c] * gain + gloss;
+                    data[slot * 3 + c] = palette.lut[color + c] * gain + gloss * dim;
+            }
+        };
+        for (let y = y0; y <= y1; y++)
+            for (let x = x0, last = -9; x <= x1; x++) {
+                const id = ids[y * W + x];
+                if (id === last) continue;
+                const above = y + (lift ? lift[id] : 0) - cy;
+                if (above > reach * 1.15 || above < -reach - 1) { last = -9; continue; }
+                const dx = ((x + 0.5) / fine - cx) * scale;
+                // Where this copy is squeezed it skips threads, so paint those too.
+                const skip = last < 0 ? 0 : id - last;
+                if (skip > 1 && skip < 5) for (let k = last + 1; k < id; k++) paint(k, dx, above);
+                if (skip < -1 && skip > -5) for (let k = last - 1; k > id; k--) paint(k, dx, above);
+                paint(id, dx, above);
+                last = id;
+            }
+    };
+    const turn = () => spin ? random(Math.PI * 2) : random(0.5, -0.5);
+
+    // How much of a spot is already covered.
+    const covered = (cx, cy, radius) => {
+        let n = 0;
+        for (let j = -2; j <= 2; j++)
+            for (let i = -2; i <= 2; i++) {
+                const x = (cx + i * radius * 0.42) * fine | 0, y = Math.round(cy + j * radius * 0.42);
+                n += x < 0 || y < 0 || x >= W || y >= h ? 0.5 : filled[ids[y * W + x] * down];
+            }
+        return n / 25;
+    };
+    const front = 1.1 * count / fine / (base * base);
+    for (let n = 0; n < front; n++) {
+        const radius = Math.max(2.5, base * random(1.15, 0.65));
+        let best = Infinity, bx = 0, by = 0;
+        for (let k = 0; k < 24; k++) {
+            const x = random(w), y = random(h);
+            const score = 3 * tears(x, y, radius * 0.8) + covered(x, y, radius);
+            if (score < best) { best = score; bx = x; by = y; }
+        }
+        if (best < 0.8) stamp(bx, by + (lift ? lift[ids[(by | 0) * W + (bx * fine | 0)]] : 0), radius, turn(), 1.06 - 0.12 * n / front);
+    }
+
+    const order = shuffled(count, random);
+    // Fill in behind, starting each stamp from a spot that is still bare.
+    for (let pass = 0; pass < 4 && empty; pass++)
+        for (const id of order) {
+            if (!empty) break;
+            if (filled[id * down]) continue;
+            const p = pass & 1 ? roots[id] : copy[id], radius = Math.max(2.5, base * random(1.3, 0.8));
+            const x = (p % W) / fine + random(0.6, -0.6) * radius;
+            const y = (p / W | 0) + (lift ? lift[id] : 0) + random(0.6, -0.6) * radius;
+            stamp(x, y, radius, turn(), 0.8);
+        }
+    // A stamp can miss the odd thread where its copy was squeezed. Give strays to
+    // the stamp on both sides of them.
+    for (let id = 0; id < count; id++) {
+        const p = roots[id], x = p % W;
+        if (x < 2 || x > W - 3) continue;
+        for (let v = 0; v < down; v++) {
+            const l = ids[p - 1] * down + v, r = ids[p + 1] * down + v, far = ids[p + 2] * down + v, slot = id * down + v;
+            if (owner[l] !== owner[slot] && (owner[l] === owner[r] || owner[l] === owner[far])) {
+                owner[slot] = owner[l];
+                for (let c = 0; c < 3; c++) data[slot * 3 + c] = data[l * 3 + c];
             }
         }
     }
-    if (empty > 0) {
+    if (empty) {
         const back = palette.solid(0.04);
-        for (let p = 0; p < tw * th; p++)
-            if (!filled[p]) data.set(back, p * 3);
+        for (let slot = 0; slot < filled.length; slot++) if (!filled[slot]) data.set(back, slot * 3);
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // PAINTERS
 
-// Color a scalar field through the palette, embossed as if it were a surface.
-function paintField(tile, field, palette, emboss, cycles) {
-    const { data, tw, th } = tile;
-    for (let y = 0, p = 0; y < th; y++) {
-        const down = (y + 1 === th ? 0 : y + 1) * tw;
-        for (let x = 0; x < tw; x++, p++) {
-            const v = field[p];
-            const slope = (field[y * tw + (x + 1 === tw ? 0 : x + 1)] - v) * 0.6 + (field[down + x] - v) * 0.8;
-            const gain = 1 + clamp(slope * emboss, -0.5, 0.6);
-            const at = Math.abs(((v * cycles) % 2 + 2) % 2 - 1);  // back and forth
-            const i = Math.round((1 - at) * LUT_SIZE) * 3;
-            for (let c = 0; c < 3; c++) data[p * 3 + c] = palette.lut[i + c] * gain;
+// Smooth fields, laid over the threads and then colored. Each returns the value at
+// a point of the tile, given in cells, which wraps every nx by ny of them.
+const FIELDS = {
+    // Liquid folds: noise bent by noise bent by noise.
+    silk: { size: 5, emboss: 0.9, cycles: 2, value(noise, x, y, nx, ny) {
+        const a = fbm(noise, x, y, nx, ny, 2), b = fbm(noise, x + 11.3, y + 5.7, nx, ny, 2);
+        const c = fbm(noise, x + 1.3 * a, y + 1.3 * b, nx, ny, 3);
+        const d = fbm(noise, x + b + 4, y + c + 9, nx, ny, 3);
+        return fbm(noise, x + 1.1 * c, y + 1.1 * d, nx, ny, 4);
+    } },
+    gradient: { size: 1, emboss: 0.3, cycles: 1, value: (noise, x, y, nx, ny) => fbm(noise, x, y, nx, ny, 3) },
+    warped: { size: 1.7, emboss: 0.4, cycles: 3, value: (noise, x, y, nx, ny) =>
+        noise(x + 9, y + 2.5 * noise(x, y, nx, ny), nx, ny) },
+};
+
+function paintField(cloth, { size, emboss, cycles, value }, params, palette) {
+    const { data, ids, roots, count, W, h, fine, repeat, origin, ends, down, cell, lift, near } = cloth;
+    const noise = makeNoise(params.seed + 1);
+    const nx = Math.max(1, Math.round(params.textureScale / size)), unit = repeat / nx;
+    const ny = Math.max(1, Math.ceil(h / unit)), field = new Float32Array(count);
+    for (let id = 0; id < count; id++) {
+        // Threads that start beside the object take artwork from elsewhere.
+        const x = roots[id] % W, y = roots[id] / W | 0, fresh = x < origin || x >= ends[y];
+        field[id] = value(noise, (x + 0.5 - origin) / fine / unit,
+            (y + 0.5 + (lift ? lift[id] : 0)) / unit + (fresh ? ny / 2 | 0 : 0), nx, ny);
+        // A squeezed repeat also has a join where its end meets its start.
+        if (!fresh && repeat * fine - (ends[y] - origin) > fine) {
+            const t = 1 - Math.min(x - origin, ends[y] - 1 - x) / (repeat * fine * 0.03);
+            if (t > near[id]) near[id] = t;
+        }
+    }
+    mend(cloth, equalize(field));
+    emboss *= cell;
+    for (let id = 0; id < count; id++) {
+        const p = roots[id], v = field[id], step = p % W < W - fine ? fine : -fine;
+        const right = field[ids[p + step]], below = p + W < W * h ? field[ids[p + W]] : v;
+        const slope = (right - v) * Math.sign(step) * 0.6 + (below - v) * 0.8;
+        const gain = 1 + clamp(slope * emboss, -0.5, 0.6);
+        for (let k = 0; k < down; k++) {
+            const part = Math.abs(below - v) < 0.2 ? mix(v, below, (k + 0.5) / down - 0.5) : v;
+            const at = Math.abs(((part * cycles) % 2 + 2) % 2 - 1);  // back and forth
+            const i = Math.round((1 - at) * LUT_SIZE) * 3, q = (id * down + k) * 3;
+            for (let c = 0; c < 3; c++) data[q + c] = palette.lut[i + c] * gain;
         }
     }
 }
 
-const PAINTERS = {
-    // Liquid folds: noise bent by noise bent by noise.
-    silk(tile, params, palette, random) {
-        const { tw, th, nx, ny } = tile, noise = makeNoise(params.seed + 1);
-        const fx = Math.max(1, Math.round(nx / 5)), fy = Math.max(1, Math.round(ny / 5));
-        const field = new Float32Array(tw * th);
-        for (let y = 0, p = 0; y < th; y++)
-            for (let x = 0; x < tw; x++, p++) {
-                const X = x / tw * fx, Y = y / th * fy;
-                const a = fbm(noise, X, Y, fx, fy, 2), b = fbm(noise, X + 11.3, Y + 5.7, fx, fy, 2);
-                const c = fbm(noise, X + 1.3 * a, Y + 1.3 * b, fx, fy, 3);
-                const d = fbm(noise, X + b + 4, Y + c + 9, fx, fy, 3);
-                field[p] = fbm(noise, X + 1.1 * c, Y + 1.1 * d, fx, fy, 4);
+// Where the object's edge puts two unrelated threads side by side the field jumps.
+// Relax the threads near a jump toward their neighbors in every copy, coarse steps
+// first, so that the cut becomes a smooth blend.
+function mend({ ids, count, W, h, fine, repeat, near }, field) {
+    const spots = [];
+    for (let p = 0; p < ids.length; p++) if (near[ids[p]] > 0) spots.push(p);
+    const sum = new Float32Array(count), n = new Float32Array(count);
+    for (let step = Math.max(2, repeat * 0.025); step >= 1; step *= 0.75) {
+        const rows = Math.round(step), across = rows * fine;
+        sum.fill(0); n.fill(0);
+        for (const p of spots) {
+            const id = ids[p], x = p % W, y = p / W | 0;
+            if (x >= across) { sum[id] += field[ids[p - across]]; n[id]++; }
+            if (x < W - across) { sum[id] += field[ids[p + across]]; n[id]++; }
+            if (y >= rows) { sum[id] += field[ids[p - rows * W]]; n[id]++; }
+            if (y < h - rows) { sum[id] += field[ids[p + rows * W]]; n[id]++; }
+        }
+        for (let id = 0; id < count; id++)
+            if (n[id]) field[id] += (sum[id] / n[id] - field[id]) * near[id];
+    }
+    return field;
+}
+
+// Stained glass: shaded cells with dark leading between them.
+function paintMosaic(cloth, palette, random) {
+    const { ids, copy, count, W, h, fine, data, down, cell } = cloth, slots = count * down;
+    const d1 = new Float32Array(slots).fill(1e9), d2 = new Float32Array(slots).fill(1e9);
+    const v1 = new Float32Array(slots * 2), v2 = new Float32Array(slots * 2), owner = new Int32Array(slots);
+    const sites = [], reach = cell * 2.1;
+    // Every thread ends up near a site, and no two sites are too close.
+    for (const id of shuffled(count, random)) {
+        if (d1[id * down] < 0.6) continue;
+        const site = sites.push([random(), random(Math.PI * 2)]) - 1;
+        const cx = (copy[id] % W + 0.5) / fine, cy = (copy[id] / W | 0) + 0.5;
+        const x0 = Math.max(0, Math.ceil((cx - reach) * fine)), x1 = Math.min(W - 1, (cx + reach) * fine);
+        for (let y = Math.max(0, Math.ceil(cy - reach)); y <= Math.min(h - 1, cy + reach); y++)
+            for (let x = x0, last = -1; x <= x1; x++) {
+                const thread = ids[y * W + x];
+                if (thread === last) continue;
+                last = thread;
+                for (let v = 0; v < down; v++) {
+                    const s = thread * down + v;
+                    const dx = (cx - (x + 0.5) / fine) / cell, dy = (cy - y - (v + 0.5) / down) / cell, d = dx * dx + dy * dy;
+                    if (d < d1[s]) {
+                        if (owner[s] !== site || d1[s] > 1e8) { d2[s] = d1[s]; v2[s * 2] = v1[s * 2]; v2[s * 2 + 1] = v1[s * 2 + 1]; }
+                        d1[s] = d; v1[s * 2] = dx; v1[s * 2 + 1] = dy; owner[s] = site;
+                    } else if (d < d2[s] && owner[s] !== site) { d2[s] = d; v2[s * 2] = dx; v2[s * 2 + 1] = dy; }
+                }
             }
-        paintField(tile, equalize(field), palette, 9 * tile.ss * tile.cell / 10, 2);
-    },
-    // Stained glass: shaded cells with dark leading between them.
-    mosaic(tile, params, palette, random) {
-        const { data, tw, th, nx, ny } = tile, cells = [];
-        for (let i = 0; i < nx * ny; i++)
-            cells.push([random(0.95, 0.05), random(0.95, 0.05), random(), random(Math.PI * 2)]);
-        const sx = nx / tw, sy = ny / th;
-        for (let y = 0, p = 0; y < th; y++)
-            for (let x = 0; x < tw; x++, p++) {
-                const X = x * sx, Y = y * sy, xi = X | 0, yi = Y | 0;
-                let d1 = 1e9, d2 = 1e9, vx = 0, vy = 0, wx = 0, wy = 0, cell = null;
-                for (let j = -2; j <= 2; j++)
-                    for (let i = -2; i <= 2; i++) {
-                        const q = cells[mod(yi + j, ny) * nx + mod(xi + i, nx)];
-                        const dx = xi + i + q[0] - X, dy = yi + j + q[1] - Y, d = dx * dx + dy * dy;
-                        if (d < d1) { d2 = d1; wx = vx; wy = vy; d1 = d; vx = dx; vy = dy; cell = q; }
-                        else if (d < d2) { d2 = d; wx = dx; wy = dy; }
-                    }
-                // True distance to the shared edge gives even leading.
-                const ex = wx - vx, ey = wy - vy, len = hypot(ex, ey) || 1;
-                const edge = (d2 - d1) / (2 * len);
-                const bevel = 1 - smooth(0.04, 0.3, edge);
-                const lit = 1 - bevel * 0.55 * (ex * 0.6 + ey * 0.8) / len;
-                const sheen = 0.12 * Math.sin((vx * Math.cos(cell[3]) + vy * Math.sin(cell[3])) * 7);
-                const gain = (0.92 * lit + sheen) * mix(0.12, 1, smooth(0.02, 0.09, edge));
-                const at = Math.round(clamp(0.12 + 0.88 * cell[2]) * LUT_SIZE) * 3;
-                for (let c = 0; c < 3; c++) data[p * 3 + c] = palette.lut[at + c] * gain;
-            }
-    },
-    gradient(tile, params, palette) {
-        const { tw, th, nx, ny } = tile, noise = makeNoise(params.seed + 1);
-        const field = new Float32Array(tw * th);
-        for (let y = 0, p = 0; y < th; y++)
-            for (let x = 0; x < tw; x++, p++)
-                field[p] = fbm(noise, x / tw * nx, y / th * ny, nx, ny, 3);
-        paintField(tile, equalize(field), palette, 3 * tile.ss * tile.cell / 10, 1);
-    },
-    warped(tile, params, palette) {
-        const { tw, th, nx, ny } = tile, noise = makeNoise(params.seed + 1);
-        const field = new Float32Array(tw * th);
-        const fx = Math.max(1, Math.round(nx * 0.6)), fy = Math.max(1, Math.round(ny * 0.6));
-        for (let y = 0, p = 0; y < th; y++)
-            for (let x = 0; x < tw; x++, p++) {
-                const X = x / tw * fx, Y = y / th * fy;
-                field[p] = noise(X + 9, Y + 2.5 * noise(X, Y, fx, fy), fx, fy);
-            }
-        paintField(tile, equalize(field), palette, 4 * tile.ss * tile.cell / 10, 3);
-    },
+    }
+    for (let s = 0; s < slots; s++) {
+        // True distance to the shared edge gives even leading.
+        const [tone, turn] = sites[owner[s]], vx = v1[s * 2], vy = v1[s * 2 + 1];
+        const ex = v2[s * 2] - vx, ey = v2[s * 2 + 1] - vy, len = hypot(ex, ey) || 1;
+        const edge = d2[s] > 1e8 ? 1 : (d2[s] - d1[s]) / (2 * len);
+        const bevel = 1 - smooth(0.04, 0.3, edge);
+        const lit = 1 - bevel * 0.55 * (ex * 0.6 + ey * 0.8) / len;
+        const sheen = 0.12 * Math.sin((vx * Math.cos(turn) + vy * Math.sin(turn)) * 7);
+        const gain = (0.92 * lit + sheen) * mix(0.12, 1, smooth(0.02, 0.09, edge));
+        const at = Math.round(clamp(0.12 + 0.88 * tone) * LUT_SIZE) * 3;
+        for (let c = 0; c < 3; c++) data[s * 3 + c] = palette.lut[at + c] * gain;
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// TILES
+
+// Styles that have to stay a regular grid, and uploaded images, are painted into
+// one repeat of artwork that wraps both ways, then laid over the threads.
+const TILES = {
     pixelated(tile, params, palette, random) {
-        const { data, tw, th, nx, ny } = tile, noise = makeNoise(params.seed + 1);
-        const field = new Float32Array(nx * ny);
-        const fx = Math.max(1, nx >> 2), fy = Math.max(1, ny >> 2);
-        for (let y = 0, p = 0; y < ny; y++)
-            for (let x = 0; x < nx; x++, p++)
-                field[p] = fbm(noise, x / nx * fx, y / ny * fy, fx, fy, 2) + random(0.45, -0.45);
-        equalize(field);
+        const { data, tw, th, nx, ny } = tile, field = new Float32Array(nx * ny);
+        for (let k = 0; k < field.length; k++) field[k] = random();
+        // Blend in a soft copy so neighbors cluster into larger shapes.
+        const soft = field.map((v, k) => {
+            const x = k % nx, y = k / nx | 0;
+            let sum = 0;
+            for (let j = -1; j <= 1; j++)
+                for (let i = -1; i <= 1; i++) sum += field[mod(y + j, ny) * nx + mod(x + i, nx)];
+            return v * 0.35 + sum / 9;
+        });
+        equalize(soft);
         for (let y = 0, p = 0; y < th; y++)
             for (let x = 0; x < tw; x++, p++)
-                data.set(palette.solid(field[(y * ny / th | 0) * nx + (x * nx / tw | 0)]), p * 3);
+                data.set(palette.solid(soft[(y * ny / th | 0) * nx + (x * nx / tw | 0)]), p * 3);
     },
     // Black and white dots, high-passed so they never clump.
     dots(tile, params, palette, random) {
@@ -426,44 +583,156 @@ function paintImage(tile, { data: source, width, height }) {
             }
 }
 
+// Where the repeat is squeezed below full width, a slice of the artwork has to
+// go. Rather than always chopping off the end, which leaves a hard edge in every
+// repeat, find the winding path down the tile where the art on both sides of
+// the missing slice matches best (image quilting, by dynamic programming).
+function hideSplices({ data, tw, th }, repeat, strips) {
+    const h = strips.length, scale = tw / repeat, REACH = 2;
+    const from = new Int8Array(h * repeat), cuts = new Int32Array(h);
+    let cost = new Float32Array(repeat), next = new Float32Array(repeat);
+    for (let y = 0; y < h; y++) {
+        const strip = Math.min(repeat, strips[y]), skip = repeat - strip;
+        const row = Math.floor(y * scale) % th * tw;
+        for (let x = 0; x < repeat; x++) {
+            let best = Infinity, step = 0;
+            for (let d = -REACH; d <= REACH; d++) {
+                const c = cost[x + d] + Math.abs(d) * 0.01;
+                if (c < best) { best = c; step = d; }
+            }
+            let miss = 1e3;
+            if (x > 1 && x < strip) {
+                const a = (row + Math.floor(x * scale)) * 3;
+                const b = (row + Math.floor((x + skip) * scale)) * 3;
+                miss = Math.abs(data[a] - data[b]) + Math.abs(data[a + 1] - data[b + 1]) +
+                    Math.abs(data[a + 2] - data[b + 2]);
+            }
+            next[x] = best + miss;
+            from[y * repeat + x] = step;
+        }
+        [cost, next] = [next, cost];
+    }
+    let x = cost.indexOf(cost.reduce((a, b) => Math.min(a, b)));
+    for (let y = h; y--;) {
+        cuts[y] = x;
+        x = clamp(x + from[y * repeat + x], 0, repeat - 1);
+    }
+    return cuts;
+}
+
+// Lay a tile over the threads. Threads that start beside the object take artwork
+// from half way down the tile, so they don't repeat what is next to them.
+function layTile(cloth, tile, cuts) {
+    const { data, roots, count, W, fine, repeat, origin, ends, down } = cloth, { tw, th } = tile;
+    const scale = tw / repeat;
+    for (let id = 0; id < count; id++) {
+        const p = roots[id], x = p % W, y = p / W | 0, fresh = x < origin || x >= ends[y];
+        let at = (x + 0.5 - origin) / fine;
+        if (!fresh && at >= cuts[y]) at += Math.max(0, repeat - (ends[y] - origin) / fine);
+        const tu = mod(Math.floor(at * scale), tw);
+        for (let v = 0; v < down; v++) {
+            const tv = mod(Math.floor((y + (cloth.lift ? cloth.lift[id] : 0) + (v + 0.5) / down) * scale) + (fresh ? th >> 1 : 0), th);
+            const q = (tv * tw + tu) * 3, s = (id * down + v) * 3;
+            data[s] = tile.data[q]; data[s + 1] = tile.data[q + 1]; data[s + 2] = tile.data[q + 2];
+        }
+    }
+}
+
 // Fine brightness texture so even smooth areas give the eyes something to lock
 // onto. High-passed: it reads as canvas grain, not as blotches.
-function addGrain(tile, amount, random) {
-    const { data, tw, th, ss } = tile;
-    const nx = Math.round(tw / (1.6 * ss)), ny = Math.round(th / (1.6 * ss));
+function addGrain({ data, roots, count, W, w, h, fine, down }, amount, random) {
+    const SIZE = 1.6, nx = Math.ceil(w / SIZE) + 2, ny = Math.ceil(h / SIZE) + 2;
     const white = Float32Array.from({ length: nx * ny }, () => random());
-    for (let y = 0, p = 0; y < th; y++) {
-        const Y = y * ny / th | 0, up = (Y ? Y - 1 : ny - 1) * nx, dn = (Y + 1 === ny ? 0 : Y + 1) * nx;
-        for (let x = 0; x < tw; x++, p++) {
-            const X = x * nx / tw | 0;
-            const around = white[up + X] + white[dn + X] +
-                white[Y * nx + (X ? X - 1 : nx - 1)] + white[Y * nx + (X + 1 === nx ? 0 : X + 1)];
-            const g = amount * (white[Y * nx + X] - around / 4);
-            for (let c = 0; c < 3; c++) data[p * 3 + c] = data[p * 3 + c] * (1 + g) + g * 0.12;
+    for (let id = 0; id < count; id++) {
+        const x = roots[id] % W / fine / SIZE, y = roots[id] / W | 0;
+        for (let v = 0; v < down; v++) {
+            const k = ((y + (v + 0.5) / down) / SIZE + 1 | 0) * nx + (x + 1 | 0), q = (id * down + v) * 3;
+            const g = amount * (white[k] - (white[k - 1] + white[k + 1] + white[k - nx] + white[k + nx]) / 4);
+            for (let c = 0; c < 3; c++) data[q + c] = data[q + c] * (1 + g) + g * 0.12;
         }
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// PAINTING
 
-export function bakeTile(params, repeat, height, subject) {
-    const ss = repeat > 200 ? 1 : 2;
-    const nx = Math.max(2, Math.round(params.textureScale));
-    const cell = repeat / nx;                              // pixels per feature
-    const ny = Math.max(2, Math.ceil(height / cell));
-    const tw = repeat * ss, th = Math.round(ny * cell * ss);
-    const tile = { data: new Float32Array(tw * th * 3), tw, th, ss, nx, ny, cell };
+// Mark the threads whose neighbors change from one copy to the next, because the
+// object's edge runs between them somewhere.
+//   near[id]:       1 right at such a tear, fading to 0 further away
+//   tears(x, y, r): share of torn threads around a spot in the picture
+function findTears({ ids, roots, W, w, h, fine, repeat, count }) {
+    const torn = new Uint8Array(count), P = repeat * fine;
+    const rootX = new Int32Array(count);
+    for (let id = 0; id < count; id++) rootX[id] = roots[id] % W;
+    const apart = (a, b, limit) => {
+        const d = Math.abs(rootX[a] - rootX[b]);
+        return d > limit && Math.abs(P - d) > limit * 3;
+    };
+    for (let y = 0, p = 0; y < h; y++)
+        for (let x = 0; x < W; x++, p++) {
+            const id = ids[p], r = roots[id];
+            if (r === p) continue;
+            if (x < W - 1 && rootX[id] < W - 1 && apart(ids[p + 1], ids[r + 1], fine)) torn[id] = torn[ids[p + 1]] = 1;
+            if (y < h - 1 && apart(ids[p + W], ids[r + W], fine * 1.5)) torn[id] = torn[ids[p + W]] = 1;
+        }
+    const sums = new Float32Array((w + 1) * (h + 1)), S = w + 1;
+    for (let y = 0; y < h; y++)
+        for (let x = 0, sum = 0; x < w; x++) {
+            sum += torn[ids[y * W + x * fine]];
+            sums[(y + 1) * S + x + 1] = sums[y * S + x + 1] + sum;
+        }
+    const tears = (cx, cy, r) => {
+        const x0 = clamp(Math.round(cx - r), 0, w), x1 = clamp(Math.round(cx + r), 0, w);
+        const y0 = clamp(Math.round(cy - r), 0, h), y1 = clamp(Math.round(cy + r), 0, h);
+        const n = (x1 - x0) * (y1 - y0);
+        return n ? (sums[y1 * S + x1] - sums[y0 * S + x1] - sums[y1 * S + x0] + sums[y0 * S + x0]) / n : 1;
+    };
+    const near = new Float32Array(count), reach = Math.max(1.5, repeat * 0.018);
+    for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+            const t = Math.min(1, tears(x + 0.5, y + 0.5, reach) * 2);
+            for (let k = 0; k < fine; k++) {
+                const id = ids[y * W + x * fine + k];
+                if (t > near[id]) near[id] = t;
+            }
+        }
+    return { tears, near };
+}
+
+export function paintThreads(threads, params, subject) {
+    const { ids, count, W, h, fine, repeat, origin, ends } = threads, { pattern } = params;
+    const down = 2, cell = repeat / params.textureScale;  // pixels per feature
+    const data = new Float32Array(count * down * 3);
     const random = makeRandom(params.seed * 31 + 5), palette = makePalette(params);
 
-    const { pattern } = params;
-    if (pattern === 'custom') paintImage(tile, subject.image);
-    else if (pattern === 'subject' || SHAPES[pattern])
-        paintStamps(tile, pattern === 'subject' ? subjectShape(subject) : SHAPES[pattern],
-            cell * ss * (pattern === 'subject' ? 1.5 : ['hearts', 'snowflakes'].includes(pattern) ? 1.3 : 1), random, palette,
-            pattern !== 'subject' && pattern !== 'hearts');
-    else (PAINTERS[pattern] || PAINTERS.silk)(tile, params, palette, random);
+    // Pick one copy of each thread at random, and average the relief along it.
+    const copy = new Int32Array(count), length = new Uint16Array(count);
+    const lift = subject.lift && new Float32Array(count);
+    for (let p = 0; p < ids.length; p++) {
+        const id = ids[p];
+        if (random(++length[id]) < 1) copy[id] = p;
+        if (lift) lift[id] += subject.lift[(p / W | 0) * subject.w + (p % W / fine | 0)];
+    }
+    let maxLift = 0;
+    if (lift) for (let id = 0; id < count; id++) maxLift = Math.max(maxLift, lift[id] /= length[id]);
 
-    if (params.grain && pattern !== 'dots' && pattern !== 'checkerboard')
-        addGrain(tile, params.grain, random);
-    return Object.assign(tile, { near: palette.near, far: palette.far });
+    const cloth = { ...threads, data, down, copy, lift, maxLift, cell };
+    if (TILES[pattern] || pattern === 'custom') {
+        const nx = Math.max(2, Math.round(params.textureScale)), ny = Math.max(2, Math.ceil(h * nx / repeat));
+        const tw = repeat * fine, th = Math.round(ny * tw / nx);
+        const tile = { data: new Float32Array(tw * th * 3), tw, th, nx, ny };
+        if (pattern === 'custom') paintImage(tile, subject.image);
+        else TILES[pattern](tile, params, palette, random);
+        layTile(cloth, tile, hideSplices(tile, repeat, Array.from(ends, end => Math.round((end - origin) / fine))));
+    } else {
+        Object.assign(cloth, findTears(threads));
+        if (pattern === 'subject' || SHAPES[pattern])
+            paintStamps(cloth, pattern === 'subject' ? subjectShape(subject) : SHAPES[pattern],
+                cell * 1.7 * (pattern === 'subject' ? 1.25 : ['hearts', 'snowflakes', 'fish'].includes(pattern) ? 1.2 : 1),
+                random, palette, !['subject', 'hearts', 'fish'].includes(pattern));
+        else if (pattern === 'mosaic') paintMosaic(cloth, palette, random);
+        else paintField(cloth, FIELDS[pattern] || FIELDS.silk, params, palette);
+    }
+    if (params.grain && pattern !== 'dots' && pattern !== 'checkerboard') addGrain(cloth, params.grain, random);
+    return { data, down, near: palette.near, far: palette.far };
 }

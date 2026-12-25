@@ -5,7 +5,7 @@
 // engine.js and runs in worker.js.
 
 import { PALETTES } from './patterns.js';
-import { SUBJECTS } from './subjects.js';
+import { BACKDROPS, SUBJECTS } from './subjects.js';
 
 const PI = Math.PI;
 const byId = (id) => document.getElementById(id);
@@ -181,7 +181,7 @@ function sendOffscreenDepth(puff = false) {
     const { data } = offCtx.getImageData(0, 0, width, height);
     const depth = new Float32Array(width * height);
     for (let i = 0; i < depth.length; i++) depth[i] = data[i * 4] / 255;
-    worker.postMessage({ type: 'depth', depth, width, height, puff }, [depth.buffer]);
+    worker.postMessage({ type: 'depth', depth, width, height, puff, backdrop: backdropSelect.value }, [depth.buffer]);
 }
 
 function sendImageDepth(image) {
@@ -238,7 +238,7 @@ async function updateDepth() {
     if (source === 'text') sendTextDepth();
     else if (SUBJECTS[source]) {
         const [width, height] = getResolution();
-        worker.postMessage({ type: 'depth', subject: source, width, height });
+        worker.postMessage({ type: 'depth', subject: source, width, height, backdrop: backdropSelect.value });
     } else {
         try {
             const image = source ? await loadImage(source) : uploadedDepth;
@@ -296,7 +296,7 @@ function syncVisibility() {
     disable(seedGroup, ['checkerboard', 'custom'].includes(pattern));
 }
 
-for (const [parent, list] of [[subjectOptions, SUBJECTS], [paletteSelect, PALETTES]])
+for (const [parent, list] of [[subjectOptions, SUBJECTS], [paletteSelect, PALETTES], [backdropSelect, BACKDROPS]])
     for (const [value, { name }] of Object.entries(list)) parent.append(new Option(name, value, value === 'duck' || value === 'candy'));
 presetSelect.value = 'duck';
 paletteSelect.value = 'candy';
@@ -321,7 +321,7 @@ for (const el of [patternSelect, paletteSelect, invertCheck])
 showHeightCheck.addEventListener('change', syncVisibility);
 dotsCheck.addEventListener('change', present);
 
-resolutionSelect.addEventListener('change', updateDepth);
+for (const el of [resolutionSelect, backdropSelect]) el.addEventListener('change', updateDepth);
 presetSelect.addEventListener('change', () => { syncVisibility(); updateDepth(); });
 textInput.addEventListener('input', updateDepth);
 fontSelect.addEventListener('change', updateDepth);
@@ -330,7 +330,7 @@ autoDepthBtn.addEventListener('click', () => worker.postMessage({ type: 'auto', 
 
 surpriseBtn.addEventListener('click', () => {
     const pick = (list) => list[Math.random() * list.length | 0];
-    const artistic = ['silk', 'leaves', 'blossoms', 'gems', 'stars', 'hearts', 'snowflakes', 'mosaic', 'subject'];
+    const artistic = ['silk', 'leaves', 'blossoms', 'gems', 'fish', 'stars', 'hearts', 'snowflakes', 'mosaic', 'subject'];
     patternSelect.value = pick(artistic.filter(p => p !== patternSelect.value));
     paletteSelect.value = pick([...paletteSelect.options].map(o => o.value).filter(p => p !== paletteSelect.value));
     newSeed();
@@ -355,11 +355,11 @@ saveBtn.addEventListener('click', () => mainCanvas.toBlob((blob) => {
 resetBtn.addEventListener('click', () => {
     for (const slider of sliders) { slider.value = slider.defaultValue; showValue(slider); }
     for (const el of document.querySelectorAll('.sidebar input[type="checkbox"]')) el.checked = el.defaultChecked;
-    const oldResolution = resolutionSelect.value;
-    for (const select of [patternSelect, paletteSelect, resolutionSelect])
+    const source = () => resolutionSelect.value + backdropSelect.value, oldSource = source();
+    for (const select of [patternSelect, paletteSelect, resolutionSelect, backdropSelect])
         select.value = [...select.options].find(o => o.defaultSelected)?.value ?? select.options[0].value;
     syncVisibility();
-    if (resolutionSelect.value !== oldResolution) updateDepth();
+    if (source() !== oldSource) updateDepth();
     else startRender();
 });
 
