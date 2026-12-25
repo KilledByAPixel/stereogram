@@ -2,30 +2,33 @@
 
 A browser-based tool for generating 3D autostereograms (Magic Eye style images) from depth maps. Pure HTML/JS, no build step, no dependencies.
 
-![Stereogram example](images/example1.png)
+![A rubber duck hidden in a pattern of tiny rubber ducks](images/duck.jpg)
 
 ## [▶ Try the Live Demo](https://killedbyapixel.github.io/stereogram/)
 
 ## Features
 
 ### Depth sources
-- Built-in presets: box frame, sphere, ring, pyramid, waves
+- Built-in objects: rubber duck, torus knot, ringed planet, heart, gears, coral ball
+- Built-in depth maps: box frame, sphere, ring, pyramid, waves
 - 3D text with selectable font
 - Upload your own grayscale depth map (drag-and-drop onto the canvas)
 
 ### Pattern styles
-- Gradient, warped, and pixelated procedural noise
-- Random dots (blue-noise distributed for cleaner fusion)
-- Checkerboard
+- **Mini Objects** builds the pattern out of tiny copies of whatever is hidden in it, including your own depth maps and text
+- Liquid silk, leaves, blossoms, gems, stars, hearts and mosaic
+- Gradient, warped and pixelated noise, random dots, checkerboard
 - Upload your own tileable image
+- Nine color palettes, plus random ones generated from the seed
 
 ### Controls
-- **Depth Intensity** with an **Auto** button that picks the strongest setting that won't ghost
+- **Depth Intensity**, with an **Auto** button that picks a strong setting that should still be comfortable to view
 - **Repeat Count**, **Invert Depth**
-- **Edge Enhancement** — Sobel-based outlines that make silhouettes pop
-- **Depth Shading** — tints each pixel by its depth, with decaying echoes through neighboring tiles so the strongest shading lands where the eyes converge
-- **Texture Scale**, **Hue Variance**, **Saturation**, **Contrast** for procedural patterns
-- **Seed** with lock and randomize controls
+- **Object Light** lights the hidden object and drops a soft shadow behind it
+- **Depth Color** warms what is near and cools what is far
+- **Relief** bends the pattern around the shape of the object
+- **Texture Scale**, **Fine Grain**, **Hue Variance**, **Saturation**, **Contrast**
+- **Seed** with lock and randomize controls, and **Surprise Me** for a random style and palette
 - **Convergence Dots** — alignment guides above the image to help your eyes lock in
 
 ### Output
@@ -35,13 +38,25 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 
 ## Usage
 
-1. Pick a depth preset, type some 3D text, or drag your own grayscale image onto the canvas (white = near, black = far).
-2. Tweak the sliders. Hit **Auto** next to Depth Intensity if you're not sure where to start.
-3. Click **Regenerate** to roll a new random pattern seed.
-4. View with the **parallel viewing method**: relax your eyes and look *through* the screen as if focusing on something far behind it. The repeating pattern will shift and a 3D shape will emerge. When the convergence dots become three dots instead of two, you're aligned.
+1. Pick an object, type some 3D text, or drag your own grayscale image onto the canvas (white = near, black = far).
+2. Click **Surprise Me** until you like the pattern, then tweak the sliders.
+3. View with the **parallel viewing method**: relax your eyes and look *through* the screen as if focusing on something far behind it. The repeating pattern will shift and a 3D shape will emerge. When the two convergence dots become three, you're aligned.
+
+If the shape is hard to see, turn up **Object Light** and **Depth Color**. For a proper hidden picture, turn both down to zero.
+
+## How It Works
+
+When you fuse a stereogram, each point on the hidden surface is seen at two places in the image, one per eye. Link all of those pairs together and every row of pixels separates into *threads*: chains that hop across the image, one hop per repeat. The 3D shape depends only on how the threads are linked. What color each thread is doesn't matter, as long as it is the same all the way along.
+
+1. **Link.** Work out what each eye sees at every pixel, and keep only the links both eyes agree on.
+2. **Thread.** Follow the links outward from the center of the image. Beside a near object there is always some background that only one eye can see. Filling that with a copy of nearby pattern causes false echoes, so it gets fresh artwork from another part of the tile.
+3. **Paint.** Draw one repeat of artwork. Where a near object squeezes the repeat, a slice has to be removed, and the join is hidden along the path where it shows least.
+4. **Weave.** Spread the object's own light and color along the threads. Brightness is held close to constant on each thread because depth perception relies on it, while color is allowed to vary more.
+
+The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
 
 ## Examples
 
-![Stereogram example](images/example2.png)
-![Stereogram example](images/example3.png)
-![Stereogram example](images/example4.png)
+![A ringed planet hidden in gems](images/planet.jpg)
+![A torus knot hidden in leaves](images/knot.jpg)
+![A coral ball hidden in liquid silk](images/coral.jpg)

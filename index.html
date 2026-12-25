@@ -168,6 +168,7 @@ button:hover { background: #3a4a5a; }
     position: absolute;
     display: none;
 }
+#mainCanvas:fullscreen { max-height: 100vh; }
 .drop-overlay {
     position: absolute;
     inset: 0;
@@ -230,11 +231,14 @@ button:hover { background: #3a4a5a; }
             <label>Preset</label>
             <select id="presetSelect">
                 <option value="" hidden>Custom Upload</option>
-                <option value="images/test1.png" selected>Box Frame</option>
-                <option value="images/test2.png">Sphere</option>
-                <option value="images/test3.png">Ring</option>
-                <option value="images/test4.png">Pyramid</option>
-                <option value="images/test5.png">Waves</option>
+                <optgroup label="Objects" id="subjectOptions"></optgroup>
+                <optgroup label="Depth Maps">
+                    <option value="images/test1.png">Box Frame</option>
+                    <option value="images/test2.png">Sphere</option>
+                    <option value="images/test3.png">Ring</option>
+                    <option value="images/test4.png">Pyramid</option>
+                    <option value="images/test5.png">Waves</option>
+                </optgroup>
                 <option value="text">3D Text</option>
             </select>
         </div>
@@ -268,7 +272,7 @@ button:hover { background: #3a4a5a; }
                 <button id="autoDepthBtn" class="inline-btn" title="Auto-calibrate depth">Auto</button>
                 <span class="value" id="depthVal">0.30</span>
             </label>
-            <input type="range" id="depthSlider" min="0" max="1.0" step="0.01" value="0.3">
+            <input type="range" id="depthSlider" min="0" max="0.6" step="0.01" value="0.3">
         </div>
         <div class="control-group">
             <label>Repeat Count <span class="value" id="repeatVal">12</span></label>
@@ -283,19 +287,21 @@ button:hover { background: #3a4a5a; }
         <label class="checkbox-group">
             <input type="checkbox" id="dotsCheck"> Convergence Dots
         </label>
-        <label class="checkbox-group">
-            <input type="checkbox" id="edgeCheck"> Edge Enhancement
-        </label>
-        <label class="checkbox-group">
-            <input type="checkbox" id="imageTintCheck"> Depth Shading
-        </label>
-        <div class="control-group" id="imageTintGroup" hidden>
-            <label>Shading Strength <span class="value" id="imageTintVal">0.30</span></label>
-            <input type="range" id="imageTintSlider" min="-1" max="1" step="0.05" value="0.3">
+
+        <div class="separator"></div>
+        <h2>Weave Object Into Pattern</h2>
+
+        <div class="control-group" id="glowGroup" title="Lights the hidden object and adds a soft shadow behind it">
+            <label>Object Light <span class="value" id="glowVal"></span></label>
+            <input type="range" id="glowSlider" min="0" max="1" step="0.05" value="0.4">
         </div>
-        <div class="control-group" id="edgeGroup" hidden>
-            <label>Edge Strength <span class="value" id="edgeVal">0.50</span></label>
-            <input type="range" id="edgeSlider" min="0.05" max="1" step="0.05" value="0.5">
+        <div class="control-group" id="depthColorGroup" title="Warms what is near and cools what is far">
+            <label>Depth Color <span class="value" id="depthColorVal"></span></label>
+            <input type="range" id="depthColorSlider" min="0" max="1" step="0.05" value="0.25">
+        </div>
+        <div class="control-group" id="reliefGroup" title="Bends the pattern around the shape of the object">
+            <label>Relief <span class="value" id="reliefVal"></span></label>
+            <input type="range" id="reliefSlider" min="0" max="1" step="0.05" value="0">
         </div>
 
         <div class="separator"></div>
@@ -304,6 +310,14 @@ button:hover { background: #3a4a5a; }
         <div class="control-group">
             <label>Style</label>
             <select id="patternSelect">
+                <option value="silk">Liquid Silk</option>
+                <option value="subject" selected>Mini Objects</option>
+                <option value="leaves">Leaves</option>
+                <option value="blossoms">Blossoms</option>
+                <option value="gems">Gems</option>
+                <option value="stars">Stars</option>
+                <option value="hearts">Hearts</option>
+                <option value="mosaic">Mosaic</option>
                 <option value="gradient">Gradient Noise</option>
                 <option value="warped">Warped Noise</option>
                 <option value="pixelated">Pixelated Noise</option>
@@ -312,9 +326,19 @@ button:hover { background: #3a4a5a; }
                 <option value="custom">Custom Image</option>
             </select>
         </div>
+        <div class="control-group" id="paletteGroup">
+            <label>Palette</label>
+            <select id="paletteSelect">
+                <option value="random">Random (from seed)</option>
+            </select>
+        </div>
         <div class="control-group" id="scaleGroup">
             <label>Texture Scale <span class="value" id="scaleVal">10.0</span></label>
-            <input type="range" id="scaleSlider" min="1" max="30" step="0.5" value="10">
+            <input type="range" id="scaleSlider" min="3" max="30" step="0.5" value="10">
+        </div>
+        <div class="control-group" id="grainGroup" title="Fine texture that gives the eyes more to lock onto">
+            <label>Fine Grain <span class="value" id="grainVal"></span></label>
+            <input type="range" id="grainSlider" min="0" max="0.6" step="0.05" value="0.15">
         </div>
         <div class="control-group" id="hueVarGroup">
             <label>Hue Variance <span class="value" id="hueVarVal">1.00</span></label>
@@ -364,6 +388,7 @@ button:hover { background: #3a4a5a; }
 
         <div class="separator"></div>
         <h2>Actions</h2>
+        <button id="surpriseBtn">Surprise Me</button>
         <button id="fullscreenBtn">Fullscreen</button>
         <button id="regenerateBtn">Regenerate</button>
         <button id="saveBtn">Save Image</button>
@@ -378,6 +403,7 @@ button:hover { background: #3a4a5a; }
             <div class="drop-overlay" id="dropOverlay">Drop depth map image here</div>
         </div>
         <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>
+        <div class="progress-text" id="statusText" role="status"></div>
     </div>
 </div>
 
