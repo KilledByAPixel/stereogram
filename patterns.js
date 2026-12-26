@@ -83,7 +83,7 @@ const hexToLab = (hex) =>
     rgbToLab(...[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255));
 
 const LUT_SIZE = 256;
-function makePalette(params) {
+export function makePalette(params) {
     let labs;
     const preset = PALETTES[params.palette];
     if (preset) labs = preset.colors.map(hexToLab);
@@ -127,7 +127,7 @@ function makePalette(params) {
 // NOISE
 
 // Tileable gradient noise, roughly -1 to 1.
-function makeNoise(seed) {
+export function makeNoise(seed) {
     const random = makeRandom(seed), table = new Uint16Array(1024);
     const gx = new Float32Array(512), gy = new Float32Array(512);
     for (let i = 0; i < 512; i++) {
@@ -152,7 +152,7 @@ function makeNoise(seed) {
             mix(gx[c] * fx + gy[c] * (fy - 1), gx[d] * (fx - 1) + gy[d] * (fy - 1), u), v);
     };
 }
-function fbm(noise, x, y, nx, ny, octaves) {
+export function fbm(noise, x, y, nx, ny, octaves) {
     let sum = 0, gain = 0.6, f = 1;
     for (let i = 0; i < octaves; i++) {
         sum += gain * noise(x * f + i * 7, y * f + i * 3, nx * f, ny * f);
@@ -308,7 +308,7 @@ function bakeShape(shape, radius) {
 // cut, so the front layer looks for spots where every copy is whole and lets the
 // edges fall between stamps.
 function paintStamps(cloth, shape, base, random, palette, spin) {
-    const { ids, roots, copy, count, W, w, h, fine, data, down, lift, maxLift, tears, edges, lineWidth, margin } = cloth;
+    const { ids, roots, copy, count, W, w, h, fine, data, down, lift, maxLift, tears, edges, lineWidth } = cloth;
     const filled = new Uint8Array(count * down), owner = new Uint32Array(count * down), shadow = new Float32Array(count * down).fill(1);
     const baked = bakeShape(shape, base);
     let empty = count * down, stamps = 0, lastTone = random();
@@ -383,7 +383,7 @@ function paintStamps(cloth, shape, base, random, palette, spin) {
         const radius = Math.max(2.5, base * random(1.15, 0.65));
         let best = Infinity, bx = 0, by = 0;
         for (let k = 0; k < 24; k++) {
-            const x = random(w - margin, margin), y = random(h);
+            const x = random(w), y = random(h);
             const score = 3 * tears(x, y, radius * 0.8) + covered(x, y, radius);
             if (score < best) { best = score; bx = x; by = y; }
         }
@@ -718,8 +718,7 @@ function findTears({ ids, roots, W, w, h, fine, repeat, count }) {
 }
 
 export function paintThreads(threads, params, subject) {
-    // Artwork keeps out of the margin at each side, if there is one.
-    const { ids, count, W, h, fine, repeat, origin, ends, margin = 0 } = threads, { pattern } = params;
+    const { ids, count, W, h, fine, repeat, origin, ends } = threads, { pattern } = params;
     const down = 2, cell = repeat / params.textureScale;  // pixels per feature
     const data = new Float32Array(count * down * 3);
     const random = makeRandom(params.seed * 31 + 5), palette = makePalette(params);
@@ -729,15 +728,14 @@ export function paintThreads(threads, params, subject) {
     const lift = subject.lift && new Float32Array(count);
     for (let p = 0; p < ids.length; p++) {
         const id = ids[p];
-        const x = p % W / fine, spare = margin && (x < margin || x >= W / fine - margin);
-        if (!spare && random(++length[id]) < 1) copy[id] = p;
+        if (random(++length[id]) < 1) copy[id] = p;
         if (lift) lift[id] += subject.lift[(p / W | 0) * subject.w + (p % W / fine | 0)];
     }
     let maxLift = 0;
     if (lift) for (let id = 0; id < count; id++) maxLift = Math.max(maxLift, lift[id] /= length[id]);
 
-    const edges = new Float32Array(count * down), lineWidth = Math.max(0.8, W / fine / params.repeatCount * 0.009);
-    const cloth = { ...threads, data, edges, lineWidth, down, copy, lift, maxLift, cell, margin };
+    const edges = new Float32Array(count * down), lineWidth = Math.max(0.8, repeat * 0.009);
+    const cloth = { ...threads, data, edges, lineWidth, down, copy, lift, maxLift, cell };
     if (TILES[pattern] || pattern === 'custom') {
         const nx = Math.max(2, Math.round(params.textureScale)), ny = Math.max(2, Math.ceil(h * nx / repeat));
         const tw = repeat * fine, th = Math.round(ny * tw / nx);

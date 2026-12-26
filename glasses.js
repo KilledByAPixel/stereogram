@@ -3,12 +3,12 @@
 ///////////////////////////////////////////////////////////////////////////////
 // RED AND CYAN GLASSES
 //
-// The same scene without the hidden picture. The glasses give each eye an image of
-// its own, so instead of linking repeats the pattern is laid over the surface once
-// and drawn from two points of view.
+// A style of its own, with nothing hidden. The glasses give each eye its own image, so
+// the pattern has no work to do: the object is drawn as a solid, from two points of
+// view, with just enough texture for the eyes to hold on to.
 
-import { conditionDepth, lightSurface, makeStages, parseColor, separation, traceOutline, traceThreads } from './engine.js';
-import { paintThreads } from './patterns.js';
+import { blur, conditionDepth, makeStages, parseColor, separation, traceOutline } from './engine.js';
+import { fbm, makeNoise, makePalette, makeRandom } from './patterns.js';
 
 const clamp = (v, min=0, max=1) => v < min ? min : v > max ? max : v;
 
@@ -27,45 +27,58 @@ const toScreen = Uint8Array.from({ length: 4097 }, (_, i) => {
     return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
 });
 
-const PATTERN_REPEATS = 6;  // the pattern still repeats, to keep it quick to paint
+// Soft marbling, as a tone and a fine grain for each pixel.
+function makeTexture(w, h, unit, grain, seed) {
+    const noise = makeNoise(seed + 1), random = makeRandom(seed * 31 + 5), ALL = 512;  // too big to repeat
+    const marble = new Float32Array(w * h), speckle = new Float32Array(w * h);
+    for (let y = 0, p = 0; y < h; y++)
+        for (let x = 0; x < w; x++, p++) {
+            const u = x / unit, v = y / unit;
+            marble[p] = fbm(noise, u + 1.2 * noise(u + 11.3, v + 5.7, ALL, ALL), v + 1.2 * noise(u + 4.1, v + 9.2, ALL, ALL), ALL, ALL, 4);
+            speckle[p] = random(grain, -grain);
+        }
+    return { marble, speckle };
+}
+
+// Light from the upper left, with a soft shadow on whatever is behind the object. Much
+// stronger than in a stereogram, where it has to stay out of the way.
+function lightSolid(depth, w, h, repeat) {
+    const soft = blur(depth, w, h, repeat * 0.025), halo = blur(depth, w, h, repeat * 0.2), steep = repeat * 1.6;
+    const slope = (a, b) => clamp((soft[b] - soft[a]) * steep, -1.5, 1.5);
+    const out = new Float32Array(w * h);
+    for (let y = 0, p = 0; y < h; y++)
+        for (let x = 0; x < w; x++, p++) {
+            const dx = slope(x ? p - 1 : p, x < w - 1 ? p + 1 : p), dy = slope(y ? p - w : p, y < h - 1 ? p + w : p);
+            const lit = (0.45 * dx + 0.65 * dy + 0.62) / Math.sqrt(1 + dx * dx + dy * dy);
+            out[p] = lit - 0.55 + 0.15 * depth[p] - 1.2 * Math.max(0, halo[p] - depth[p]);
+        }
+    return out;
+}
 
 export function renderGlasses(job, onProgress = () => {}) {
-    const { width: w, height: h, params } = job, count = w * h, fine = 2;
-    const { glow, depthColor, outline, outlineColor, depthScale, ...art } = params;
+    const { width: w, height: h, params } = job, count = w * h;
+    const { glow, depthColor, outline, depthScale, textureScale, grain, seed } = params;
+    const repeat = w / 12;  // for the same sizes and amount of depth as a stereogram
     const stage = makeStages(job);
 
     const depth = stage('depth', [params.invert], () => conditionDepth(job.depth, w, h, params.invert));
-    onProgress(0.1);
-
-    // Painting the threads of an empty scene makes artwork that wraps around, as long
-    // as nothing is cut off by the sides.
-    const repeat = Math.round(w / PATTERN_REPEATS), tw = repeat * fine;
-    const threads = stage('threads', ['glasses'], () =>
-        ({ ...traceThreads(new Float32Array(count), w, h, repeat, 0, fine), margin: repeat * 0.8 }));
-    const { data, edges, down, near, far } = stage('paint', [art, job.patternVersion], () =>
-        paintThreads(threads, { ...params, textureScale: params.textureScale * params.repeatCount / PATTERN_REPEATS },
-            { depth, w, h, lift: null, image: job.patternImage }));
-    onProgress(0.7);
-
-    const ink = parseColor(outlineColor), tile = new Float32Array(tw * h * 3);
-    for (let y = 0, q = 0; y < h; y++)
-        for (let x = 0; x < tw; x++, q += 3) {
-            const id = threads.ids[y * threads.W + threads.origin + x];
-            for (let slot = id * down; slot < (id + 1) * down; slot++) {
-                const a = edges[slot] * (outline || 0);
-                for (let k = 0; k < 3; k++) tile[q + k] += (data[slot * 3 + k] * (1 - a) + ink[k] * a) / down;
-            }
-        }
-    const light = glow ? lightSurface(depth, w, h, w / params.repeatCount) : null;
-    const line = outline ? traceOutline(depth, job.mask || depth.map(d => d > 0.02 ? 1 : 0), w, h,
-        Math.max(2, w / params.repeatCount * 0.028)) : null;
+    onProgress(0.2);
+    const { marble, speckle } = stage('texture', [textureScale, grain, seed], () =>
+        makeTexture(w, h, repeat * 5 / textureScale, grain * 0.5, seed));
+    onProgress(0.5);
+    const light = stage('light', [params.invert], () => lightSolid(depth, w, h, repeat));
+    const mask = job.mask || depth.map(d => d > 0.02 ? 1 : 0);
+    const line = outline ? stage('line', [params.invert], () =>
+        traceOutline(depth, mask, w, h, Math.max(2, repeat * 0.028))) : null;
+    const { lut, near, far } = makePalette(params), LAST = lut.length / 3 - 1, ink = parseColor(params.outlineColor);
+    onProgress(0.6);
 
     // The screen sits a little in front of the backdrop. The amount of depth matches a
     // stereogram of twelve repeats.
-    const shift = (d) => (separation(0.35, w / 12, depthScale) - separation(d, w / 12, depthScale)) / 2;
+    const shift = (d) => (separation(0.35, repeat, depthScale) - separation(d, repeat, depthScale)) / 2;
 
-    // Where on the surface an eye looks at each pixel of a row: `at` for light and color
-    // and `over` for artwork, which carries on behind the object.
+    // Where on the surface an eye looks at each pixel of a row: `at` for its shape
+    // and `over` for its texture, which carries on behind the object.
     const at = new Float32Array(w), over = new Float32Array(w), seen = new Float32Array(w), JUMP = 0.07;
     const look = (row, side) => {
         seen.fill(-1);
@@ -93,31 +106,37 @@ export function renderGlasses(job, onProgress = () => {}) {
     };
 
     const pixels = new Uint8ClampedArray(count * 4), sum = new Float32Array(w * 3), rgb = [0, 0, 0];
-    const shine = (glow || 0) * 1.1, tint = (depthColor || 0) * 0.75;
+    const shine = glow * 3, tint = depthColor * 0.75;
+    const mirror = (u) => { u = Math.abs(u); return Math.min(w - 1.001, u > w - 1.001 ? 2 * w - 2 - u : u); };
     for (let y = 0; y < h; y++) {
         const row = y * w;
         sum.fill(0);
         for (const [side, matrix] of [[1, LEFT], [-1, RIGHT]]) {
             look(row, side);
             for (let x = 0; x < w; x++) {
-                rgb.fill(0);
-                for (let k = 0; k < fine; k++) {
-                    const u = over[x] * fine + k, i = Math.floor(u), t = u - i;
-                    const p = (y * tw + ((i % tw) + tw) % tw) * 3, q = (y * tw + ((i + 1) % tw + tw) % tw) * 3;
-                    for (let c = 0; c < 3; c++) rgb[c] += (tile[p + c] * (1 - t) + tile[q + c] * t) / fine;
-                }
-                const s = row + clamp(Math.round(at[x]), 0, w - 1);
-                if (line && over[x] === at[x]) for (let c = 0; c < 3; c++) rgb[c] += (ink[c] - rgb[c]) * line[s] * outline;
+                const a = mirror(at[x]), s = row + (a | 0), t = a - (a | 0);
+                const b = mirror(over[x]), q = row + (b | 0), r = b - (b | 0);
+                const between = (map) => map[s] + (map[s + 1] - map[s]) * t;
+                const d = between(depth), vein = marble[q] + (marble[q + 1] - marble[q]) * r;
+                // The object takes the brighter colors, the backdrop the darker ones.
+                const tone = (mask[s] ? 0.38 + 0.24 * d : 0.14 + 0.16 * d) + vein * 0.2;
+                const i = Math.round(clamp(tone) * LAST) * 3;
+                const gain = Math.exp(shine * between(light) + vein * 0.3) * (1 + speckle[q] + (speckle[q + 1] - speckle[q]) * r);
+                // Brighten toward white without ever reaching it, so highlights keep their shape.
+                for (let c = 0; c < 3; c++) rgb[c] = lut[i + c] * gain / (1 + lut[i + c] * Math.max(0, gain - 1));
                 if (tint) {
-                    const m = clamp(depth[s] * 1.5) * tint, k = tint * 0.5 * (1 - clamp(depth[s] * 2.5));
+                    const m = clamp(d * 1.5) * tint, k = tint * 0.5 * (1 - clamp(d * 2.5));
                     const lum = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
                     for (let c = 0; c < 3; c++) {
                         rgb[c] += (near[c] * lum - rgb[c]) * m;
                         rgb[c] += (far[c] * lum - rgb[c]) * k;
                     }
                 }
-                const gain = light ? Math.exp(shine * light[s]) : 1;
-                for (let c = 0; c < 3; c++) rgb[c] = toLinear[clamp(rgb[c] * gain) * 1024 | 0];
+                if (line && over[x] === at[x]) {
+                    const cover = between(line) * outline;
+                    for (let c = 0; c < 3; c++) rgb[c] += (ink[c] - rgb[c]) * cover;
+                }
+                for (let c = 0; c < 3; c++) rgb[c] = toLinear[clamp(rgb[c]) * 1024 | 0];
                 for (let c = 0; c < 3; c++)
                     sum[x * 3 + c] += matrix[c][0] * rgb[0] + matrix[c][1] * rgb[1] + matrix[c][2] * rgb[2];
             }

@@ -96,7 +96,6 @@ const getResolution = () => resolutionSelect.value.split('x').map(Number);
 
 function getParams() {
     return {
-        view:         viewSelect.value,
         depthScale:   parseFloat(depthSlider.value),
         repeatCount:  parseInt(repeatSlider.value),
         invert:       invertCheck.checked,
@@ -380,7 +379,7 @@ function syncVisibility() {
     const plain = ['dots', 'checkerboard', 'custom'].includes(pattern);
     const disable = (group, off) => group.classList.toggle('disabled', off);
     for (const group of [paletteGroup, satGroup, contrastGroup]) disable(group, plain);
-    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, viewSelect.value === 'glasses');
+    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, pattern === 'glasses');
     disable(hueVarGroup, plain || paletteSelect.value !== 'random');
     disable(scaleGroup, pattern === 'custom');
     disable(grainGroup, ['dots', 'checkerboard'].includes(pattern));
@@ -407,7 +406,7 @@ for (const el of [seedInput, outlineColor]) el.addEventListener('input', debounc
 seedRandomBtn.addEventListener('click', () => { seedInput.value = randomSeed(); startRender(); });
 regenerateBtn.addEventListener('click', () => { newSeed(); startRender(); });
 
-for (const el of [viewSelect, patternSelect, paletteSelect, invertCheck])
+for (const el of [patternSelect, paletteSelect, invertCheck])
     el.addEventListener('change', () => { syncVisibility(); startRender(); });
 showHeightCheck.addEventListener('change', syncVisibility);
 dotsCheck.addEventListener('change', present);
@@ -449,7 +448,7 @@ resetBtn.addEventListener('click', () => {
     outlineColor.value = outlineColor.defaultValue;
     const source = () => resolutionSelect.value + backdropSelect.value + turn, oldSource = source();
     resetTurn();
-    for (const select of [viewSelect, patternSelect, paletteSelect, resolutionSelect, backdropSelect])
+    for (const select of [patternSelect, paletteSelect, resolutionSelect, backdropSelect])
         select.value = [...select.options].find(o => o.defaultSelected)?.value ?? select.options[0].value;
     syncVisibility();
     if (source() !== oldSource) updateDepth();

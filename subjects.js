@@ -178,7 +178,7 @@ function marchSubject(subject, turn, w, h) {
     // Step from z toward the back until within `near` of the surface.
     const march = (x, y, z, near) => {
         const reach = 1.1 - x * x - y * y, far = reach > 0 ? -sqrt(reach) : z;
-        for (let n = 0; n < 90 && z > far; n++) {
+        for (let n = 0; n < 600 && z > far; n++) {  // grazing rays need many
             const d = view(x, y, z);
             if (d < near) {
                 for (let k = 0; k < 4 && near < 0.01; k++) z -= view(x, y, z);  // settle onto it

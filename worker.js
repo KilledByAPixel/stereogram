@@ -33,7 +33,7 @@ const handlers = {
         postMessage({ type: 'auto', value: recommendDepth(depth, width, height, params) });
     },
     render({ params }) {
-        const render = params.view === 'glasses' ? renderGlasses : renderStereogram;
+        const render = params.pattern === 'glasses' ? renderGlasses : renderStereogram;
         const result = render({ depth, mask, width, height, params, patternImage, patternVersion, cache },
             (value) => postMessage({ type: 'progress', value }));
         postMessage({ type: 'done', ...result }, [result.pixels.buffer]);

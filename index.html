@@ -252,7 +252,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
         <details class="help">
             <summary>How do I see it?</summary>
             <p>Look <em>through</em> the picture, as if at something far behind it, and let your eyes relax until neighboring repeats drift together. Hold that and the shape rises out.</p>
-            <p>Have red and cyan 3D glasses? Set <strong>View</strong> to 3D Glasses and just look.</p>
+            <p>Have red and cyan 3D glasses? Set the pattern <strong>Style</strong> to 3D Glasses, at the bottom of the list, and just look.</p>
             <p>Turn on <strong>Convergence Dots</strong> for help: when the two dots become three, you are there. If it still hides from you, turn up <strong>Object Light</strong>.</p>
         </details>
 
@@ -306,13 +306,6 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
         <div class="separator"></div>
         <h2>Stereogram</h2>
 
-        <div class="control-group" title="3D Glasses needs a pair with a red filter on the left eye and cyan on the right">
-            <label>View</label>
-            <select id="viewSelect">
-                <option value="stereogram" selected>Stereogram</option>
-                <option value="glasses">3D Glasses (red / cyan)</option>
-            </select>
-        </div>
         <div class="control-group">
             <label class="label-row">
                 Depth Intensity
@@ -385,6 +378,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
                 <option value="dots">Random Dots</option>
                 <option value="checkerboard">Checkerboard</option>
                 <option value="custom">Custom Image</option>
+                <option value="glasses" title="Needs glasses with a red filter on the left eye and cyan on the right">3D Glasses (red / cyan)</option>
             </select>
         </div>
         <div class="control-group" id="paletteGroup">

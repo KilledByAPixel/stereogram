@@ -22,10 +22,10 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 - Liquid silk, leaves, blossoms, gems, fish, stars, hearts, snowflakes and mosaic
 - Gradient, warped and pixelated noise, random dots, checkerboard
 - Upload your own tileable image
+- **3D Glasses** draws the object as a solid for red and cyan glasses instead of hiding it, with no eye tricks needed
 - Ten color palettes, plus random ones generated from the seed
 
 ### Controls
-- **View** switches between a stereogram and an anaglyph for red and cyan **3D glasses**, with no eye tricks needed
 - **Depth Intensity**, with an **Auto** button that picks a strong setting that should still be comfortable to view
 - **Repeat Count**, **Invert Depth**
 - **Object Light** lights the hidden object and drops a soft shadow behind it
@@ -58,7 +58,7 @@ When you fuse a stereogram, each point on the hidden surface is seen at two plac
 3. **Paint.** Put artwork straight onto the threads: paint one fish at one spot in the picture, and it appears at every other copy of the threads it touches. The object's edge would cut some of those copies in half, so the front layer looks for spots where every copy stays whole. Smooth patterns are blended across the cuts instead.
 4. **Weave.** Spread the object's own light and color along the threads. Brightness is held close to constant on each thread because depth perception relies on it, while color is allowed to vary more.
 
-The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `model.js` (3D model files), `glasses.js` (the red and cyan view), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
+The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `model.js` (3D model files), `glasses.js` (the red and cyan style), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
 
 ## Examples
 

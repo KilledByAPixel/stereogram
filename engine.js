@@ -223,7 +223,7 @@ function linkRow(sep, w, sepR, sepL, linkR, linkL, offset) {
 // Classic methods fill the gaps beside an object by smearing or recopying nearby
 // pattern, and that is where false echoes come from: the copy repeats at the wrong
 // distance and then propagates across the row. Here a gap starts new threads.
-export function traceThreads(depth, w, h, repeat, depthScale, fine) {
+function traceThreads(depth, w, h, repeat, depthScale, fine) {
     const W = w * fine, P = repeat * fine, origin = (W - P) >> 1;
     const sep = new Float32Array(W), sepR = new Float32Array(W), sepL = new Float32Array(W);
     const linkR = new Uint8Array(W), linkL = new Uint8Array(W);
@@ -334,7 +334,7 @@ function weaveRow(target, w, hold, sepR, sepL, linkR, linkL, offset, out, tmp) {
 }
 
 // Light the object from the upper left, with a soft dark halo behind it.
-export function lightSurface(depth, w, h, repeat) {
+function lightSurface(depth, w, h, repeat) {
     const smooth = blur(depth, w, h, repeat * 0.02);
     const halo = blur(depth, w, h, repeat * 0.16);
     const out = new Float32Array(w * h);
