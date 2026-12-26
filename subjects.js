@@ -101,20 +101,6 @@ export const SUBJECTS = {
         };
         return min(gear(x + 0.32, y + 0.2, z, 0.56, 16, 0), gear(x - 0.53, y - 0.42, z, 0.4, 12, 0.13)) * 0.7;
     } },
-    tree: { name: 'Christmas Tree', tilt: [0.18, 0.3, 0], field(x, y, z) {
-        const r = hypot(x, z), a = atan2(z, x);
-        let d = max(r - 0.1, abs(y + 0.8) - 0.14);                           // trunk
-        for (const [base, top, radius, balls] of [[-0.7, 0.02, 0.62, 9], [-0.3, 0.4, 0.48, 7], [0.1, 0.76, 0.34, 5]]) {
-            const tall = top - base, slope = hypot(tall, radius);
-            d = min(d, max(((y - top) * radius + r * tall) / slope, base - y) - 0.015);
-            const part = PI * 2 / balls, turn = a - part * Math.round(a / part);
-            d = min(d, hypot(r * cos(turn) - radius * 0.93, y - base - 0.03, r * sin(turn)) - 0.075);
-        }
-        const sy = y - 0.84, sr = hypot(x, sy);                              // star
-        const point = abs(((atan2(x, sy) / (PI * 0.4) + 0.5) % 1 + 1) % 1 - 0.5) * PI * 0.4;
-        const star = (sr * cos(point) * 0.42 + sr * sin(point) * 0.94 - 0.17 * 0.42) * 0.9;
-        return min(d, max(star, abs(z) - 0.045)) * 0.75;
-    } },
     snowman: { name: 'Snowman', tilt: [0.08, -0.45, 0], field(x, y, z) {
         const ax = abs(x);
         let d = blend(ball(x, y + 0.52, z, 0.42), ball(x, y - 0.02, z, 0.31), 0.06);

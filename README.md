@@ -9,7 +9,7 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 ## Features
 
 ### Depth sources
-- Built-in objects: rubber duck, shark, torus knot, ringed planet, heart, gears, coral ball, Christmas tree, snowman
+- Built-in objects: rubber duck, shark, torus knot, ringed planet, heart, gears, coral ball, snowman
 - **Your own 3D models**: drop in an OBJ or STL file
 - Drag the picture to spin and tilt a model or built-in object, use the wheel to zoom, and hold the wheel to pan. **Tip** stands up a model that loaded lying down
 - Built-in depth maps: box frame, sphere, ring, pyramid, waves
