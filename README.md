@@ -28,7 +28,7 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 - **Object Light** lights the hidden object and drops a soft shadow behind it
 - **Depth Color** warms what is near and cools what is far
 - **Relief** bends the pattern around the shape of the object
-- **Outline** draws lines around the object and every shape in the pattern. In the flat picture they all blend together; in 3D the ones on the object stand out
+- **Outline** draws lines around the object and every shape in the pattern, and carries them on above and below. In the flat picture they all blend together; in 3D the ones on the object stand out
 - **Texture Scale**, **Fine Grain**, **Hue Variance**, **Saturation**, **Contrast**
 - **Seed** with lock and randomize controls, and **Surprise Me** for a random style and palette
 - **Convergence Dots** — alignment guides above the image to help your eyes lock in

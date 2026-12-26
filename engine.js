@@ -385,6 +385,40 @@ function traceOutline(depth, mask, w, h, width) {
     return dist.map(d => clamp(width + 0.5 - d));
 }
 
+// The object's lines only echo across the rows it covers. Carry them on above and
+// below it by repeating a stretch of the same lines, back and forth so that they join
+// up. These lie flat on whatever is there, so they stay part of the background.
+function continueLines(line, w, h, repeat) {
+    const load = new Float32Array(h);
+    for (let y = 0, p = 0; y < h; y++)
+        for (let x = 0; x < w; x++) load[y] += line[p++];
+    const top = load.findIndex(v => v > 0), bottom = load.findLastIndex(v => v > 0);
+    if (top < 0) return line;
+
+    const out = line.slice(), tall = bottom - top + 1;
+    const usual = load.slice(top, bottom + 1).sort()[tall >> 1] || 1;
+    const fill = (start, dir, gap, shift) => {
+        if (gap < 1) return;
+        // Use the most typical stretch, away from rows where the lines pile up.
+        const long = Math.max(1, Math.min(gap, Math.round(tall * 0.6)));
+        let from = top, best = Infinity;
+        for (let y = top; y + long <= bottom + 1; y++) {
+            let sum = 0, peak = 0;
+            for (let i = y; i < y + long; i++) { sum += load[i]; peak = Math.max(peak, load[i]); }
+            const score = peak / usual + 2 * Math.abs(sum / long / usual - 1);
+            if (score < best) { best = score; from = y; }
+        }
+        for (let i = 0; i < gap; i++) {
+            const m = i % (long * 2), src = (from + (m < long ? m : long * 2 - 1 - m)) * w;
+            const to = (start + i * dir) * w, fade = clamp((i + 1) / (repeat * 0.08));
+            for (let x = 0; x + shift < w; x++) out[to + x + shift] = line[src + x] * fade;
+        }
+    };
+    fill(top - 1, -1, top, Math.round(repeat * 0.4));
+    fill(bottom + 1, 1, h - 1 - bottom, Math.round(repeat * 0.7));
+    return out;
+}
+
 // Find the threads that pass through a line on the surface. Returns its strength
 // on each thread.
 function lineThreads(line, depth, { ids, count, W, w, h, fine, repeat }, depthScale) {
@@ -503,7 +537,7 @@ export function renderStereogram(job, onProgress = () => {}) {
     const lines = outline ? stage('lines', [art, job.patternVersion], () => {
         const mask = job.mask || depth.map(d => d > 0.02 ? 1 : 0);
         const traced = traceOutline(depth, mask, w, h, Math.max(2, repeat * 0.028));
-        const own = lineThreads(traced, depth, threads, params.depthScale);
+        const own = lineThreads(continueLines(traced, w, h, repeat), depth, threads, params.depthScale);
         return edges.map((e, slot) => Math.max(e, own[slot / down | 0]));
     }) : null;
     const ink = [1, 3, 5].map(i => parseInt((outlineColor || '#140c28').slice(i, i + 2), 16) / 255);
