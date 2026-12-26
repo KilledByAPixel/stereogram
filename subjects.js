@@ -166,10 +166,11 @@ function marchSubject(subject, place, w, h) {
     const { field, tilt, zoom = 1 } = subject;
     const out = new Float32Array(w * h), size = min(w, h * zoom) * 0.46 * place.zoom;
     const midX = w / 2 + place.x * h, midY = h / 2 + place.y * h, sy = sin(place.yaw), cy = cos(place.yaw);
+    const turned = place.yaw || place.pitch, sp = sin(tilt[0] + place.pitch), cp = cos(tilt[0] + place.pitch);
     const [sa, sb, sc] = tilt.map(sin), [ca, cb, cc] = tilt.map(cos);
-    const view = (x, y, z) => {  // undo the spin and the tilt
-        if (sy || cy < 0) {
-            const up = y * ca + z * sa, back = z * ca - y * sa, front = back * cy + x * sy;
+    const view = (x, y, z) => {  // undo the turning and the tilt
+        if (turned) {
+            const up = y * cp + z * sp, back = z * cp - y * sp, front = back * cy + x * sy;
             x = x * cy - back * sy; y = up * ca - front * sa; z = up * sa + front * ca;
         }
         let t = x * cc + y * sc; y = y * cc - x * sc; x = t;

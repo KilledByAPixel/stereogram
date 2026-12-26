@@ -4,7 +4,7 @@
 // Page: controls, depth sources and display. The rendering itself lives in
 // engine.js and runs in worker.js.
 
-import { START, isModel, parseModel, renderModel } from './model.js';
+import { CAMERA, START, isModel, parseModel, renderModel } from './model.js';
 import { PALETTES } from './patterns.js';
 import { BACKDROPS, SUBJECTS, renderSubject } from './subjects.js';
 
@@ -298,7 +298,7 @@ async function loadFileAsPattern(file) {
 ///////////////////////////////////////////////////////////////////////////////
 // PLACING THE OBJECT
 //
-// Drag to spin it, use the wheel to zoom, and hold the wheel to pan. Meanwhile this shows
+// Drag to spin and tilt it, use the wheel to zoom, and hold the wheel to pan. Meanwhile this shows
 // a small shaded view of the object, drawn right here so that it keeps up. The picture
 // itself is made again on letting go.
 
@@ -359,11 +359,15 @@ canvasWrapper.addEventListener('pointermove', (e) => {
     drag.moved = true;
     drag.x = e.clientX;
     drag.y = e.clientY;
+    const limit = (v, most) => Math.max(-most, Math.min(most, v));
     if (drag.pan) {  // its middle always stays in the picture
-        const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
-        place.x = clamp(place.x + dx / tall, wide / tall / 2);
-        place.y = clamp(place.y + dy / tall, 0.5);
-    } else place.yaw += dx * 4 / Math.min(wide, tall);
+        place.x = limit(place.x + dx / tall, wide / tall / 2);
+        place.y = limit(place.y + dy / tall, 0.5);
+    } else {  // tilt no further than straight above or below, so it can't flip over
+        const speed = 4 / Math.min(wide, tall), level = SUBJECTS[presetSelect.value]?.tilt[0] ?? CAMERA;
+        place.yaw += dx * speed;
+        place.pitch = limit(level + place.pitch + dy * speed, PI / 2) - level;
+    }
     showPreview();
 });
 for (const type of ['pointerup', 'pointercancel'])

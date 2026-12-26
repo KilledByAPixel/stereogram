@@ -189,7 +189,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
     display: none;
     pointer-events: none;
 }
-.canvas-wrapper.turnable { cursor: grab; touch-action: pan-y pinch-zoom; }
+.canvas-wrapper.turnable { cursor: grab; touch-action: pinch-zoom; }
 .canvas-wrapper.turning { cursor: grabbing; }
 .canvas-wrapper.turning #turnCanvas { display: block; }
 .note { font-size: 11px; color: #888; margin-top: 4px; }
@@ -307,7 +307,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
                 <button id="tipBtn" class="inline-btn" style="margin-left:auto" title="Tip it over a quarter turn, if it loaded lying down">Tip</button>
                 <button id="turnResetBtn" class="inline-btn" title="Back to the way it started">Reset</button>
             </label>
-            <div class="note">Drag the picture to spin, wheel to zoom, hold the wheel to pan</div>
+            <div class="note">Drag the picture to turn, wheel to zoom, hold the wheel to pan</div>
         </div>
         <div class="control-group" title="What stands behind the object. It fills the black parts of your own depth maps too">
             <label>Backdrop</label>
@@ -471,7 +471,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
             <canvas id="mainCanvas"></canvas>
             <canvas id="depthCanvas"></canvas>
             <canvas id="turnCanvas"></canvas>
-            <div class="turn-hint">Drag to spin, wheel to zoom, hold the wheel to pan</div>
+            <div class="turn-hint">Drag to turn, wheel to zoom, hold the wheel to pan</div>
             <div class="drop-overlay" id="dropOverlay">Drop a 3D model or depth map here</div>
         </div>
         <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>

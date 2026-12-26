@@ -72,26 +72,30 @@ export function parseModel(buffer, name) {
 ///////////////////////////////////////////////////////////////////////////////
 // DRAWING
 
-// How an object is placed: spun around its up axis by `yaw`, zoomed, and moved by a
-// share of the picture's height. Models can also be tipped over by quarter turns, since
+// How an object is placed: spun around its up axis by `yaw`, then tilted toward the
+// viewer by `pitch`, always in that order so that it never rolls. Then zoomed, and moved
+// by a share of the picture's height. Models can also be tipped over by quarter turns, since
 // files don't agree on which way is up.
-export const START = { yaw: 0, tip: 0, zoom: 1, x: 0, y: 0 };
+export const START = { yaw: 0, pitch: 0, tip: 0, zoom: 1, x: 0, y: 0 };
 
-// Draw a model, seen from slightly above. Returns a depth map like the ones from
+export const CAMERA = 0.3;  // models are seen from slightly above
+
+// Draw a model. Returns a depth map like the ones from
 // subjects.js: 0 is the backdrop and the model spans 0.25 to 1.
 export function renderModel(triangles, place, w, h) {
-    const CAMERA = 0.3, sp = Math.sin(CAMERA), cp = Math.cos(CAMERA);
+    const sc = Math.sin(CAMERA), cc = Math.cos(CAMERA);
+    const sp = Math.sin(CAMERA + place.pitch), cp = Math.cos(CAMERA + place.pitch);
     const sy = Math.sin(place.yaw), cy = Math.cos(place.yaw);
     const points = new Float32Array(triangles.length);
     let wide = 1e-6, top = -Infinity, bottom = Infinity;
     for (let p = 0; p < points.length; p += 3) {
         let x = triangles[p], y = triangles[p + 1], z = triangles[p + 2];
         for (let k = 0; k < place.tip; k++) [y, z] = [z, -y];
-        // Make room for every angle, so that it stays the same size while it spins.
+        // Make room for a whole spin, so that it stays the same size as it turns.
         const around = Math.sqrt(x * x + z * z);
         wide = Math.max(wide, around);
-        top = Math.max(top, y * cp + around * sp);
-        bottom = Math.min(bottom, y * cp - around * sp);
+        top = Math.max(top, y * cc + around * sc);
+        bottom = Math.min(bottom, y * cc - around * sc);
         [x, z] = [x * cy + z * sy, z * cy - x * sy];
         points[p] = x;
         points[p + 1] = y * cp - z * sp;
