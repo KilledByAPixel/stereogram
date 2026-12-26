@@ -6,7 +6,7 @@
 import { blur, recommendDepth, renderStereogram } from './engine.js';
 import { addBackdrop, renderSubject } from './subjects.js';
 
-let depth = null, width = 0, height = 0, patternImage = null, patternVersion = 0, cache = {};
+let depth = null, mask = null, width = 0, height = 0, patternImage = null, patternVersion = 0, cache = {};
 
 // Round flat lettering into a pillow, so it has shape as well as height.
 function puff(mask) {
@@ -20,6 +20,7 @@ const handlers = {
         depth = job.subject ? renderSubject(job.subject, width, height)
             : job.puff ? puff(job.depth) : job.depth;
         cache = {};
+        mask = depth.map(d => d > 0.02 ? 1 : 0);
         depth = addBackdrop(depth, job.backdrop, width, height);
         postMessage({ type: 'depth', depth, width, height });
     },
@@ -28,7 +29,7 @@ const handlers = {
         postMessage({ type: 'auto', value: recommendDepth(depth, width, height, params) });
     },
     render({ params }) {
-        const result = renderStereogram({ depth, width, height, params, patternImage, patternVersion, cache },
+        const result = renderStereogram({ depth, mask, width, height, params, patternImage, patternVersion, cache },
             (value) => postMessage({ type: 'progress', value }));
         postMessage({ type: 'done', ...result }, [result.pixels.buffer]);
     },

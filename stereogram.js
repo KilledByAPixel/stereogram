@@ -97,6 +97,9 @@ function getParams() {
         glow:         parseFloat(glowSlider.value),
         depthColor:   parseFloat(depthColorSlider.value),
         relief:       parseFloat(reliefSlider.value),
+        outline:      parseFloat(outlineSlider.value),
+        outlineColor: outlineColor.value,
+        spotlight:    parseFloat(spotlightSlider.value),
         pattern:      patternSelect.value,
         palette:      paletteSelect.value,
         textureScale: parseFloat(scaleSlider.value),
@@ -312,7 +315,7 @@ for (const slider of sliders) {
 }
 
 const newSeed = () => { if (!seedLockCheck.checked) seedInput.value = randomSeed(); };
-seedInput.addEventListener('input', debouncedRender);
+for (const el of [seedInput, outlineColor]) el.addEventListener('input', debouncedRender);
 seedRandomBtn.addEventListener('click', () => { seedInput.value = randomSeed(); startRender(); });
 regenerateBtn.addEventListener('click', () => { newSeed(); startRender(); });
 
@@ -355,6 +358,7 @@ saveBtn.addEventListener('click', () => mainCanvas.toBlob((blob) => {
 resetBtn.addEventListener('click', () => {
     for (const slider of sliders) { slider.value = slider.defaultValue; showValue(slider); }
     for (const el of document.querySelectorAll('.sidebar input[type="checkbox"]')) el.checked = el.defaultChecked;
+    outlineColor.value = outlineColor.defaultValue;
     const source = () => resolutionSelect.value + backdropSelect.value, oldSource = source();
     for (const select of [patternSelect, paletteSelect, resolutionSelect, backdropSelect])
         select.value = [...select.options].find(o => o.defaultSelected)?.value ?? select.options[0].value;

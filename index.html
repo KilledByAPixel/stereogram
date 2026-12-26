@@ -136,6 +136,7 @@ button:hover { background: #3a4a5a; }
     gap: 6px;
 }
 .label-row .value { margin-left: auto; }
+input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; border: 1px solid #555; border-radius: 3px; cursor: pointer; }
 
 .file-input-wrapper {
     position: relative;
@@ -326,6 +327,22 @@ button:hover { background: #3a4a5a; }
         <div class="control-group" id="reliefGroup" title="Bends the pattern around the shape of the object">
             <label>Relief <span class="value" id="reliefVal"></span></label>
             <input type="range" id="reliefSlider" min="0" max="1" step="0.05" value="0">
+        </div>
+
+        <div class="separator"></div>
+        <h2>Reveal Object</h2>
+
+        <div class="control-group" title="Draws around the object. Two broken outlines in the flat picture join into one when you see it in 3D">
+            <label class="label-row">
+                Outline
+                <input type="color" id="outlineColor" value="#ffffff" title="Outline color" aria-label="Outline color">
+                <span class="value" id="outlineVal"></span>
+            </label>
+            <input type="range" id="outlineSlider" min="0" max="1" step="0.05" value="0">
+        </div>
+        <div class="control-group" title="Brightens the object and darkens everything around it">
+            <label>Spotlight <span class="value" id="spotlightVal"></span></label>
+            <input type="range" id="spotlightSlider" min="0" max="1" step="0.05" value="0">
         </div>
 
         <div class="separator"></div>
