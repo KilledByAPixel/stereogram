@@ -223,7 +223,7 @@ function linkRow(sep, w, sepR, sepL, linkR, linkL, offset) {
 // Classic methods fill the gaps beside an object by smearing or recopying nearby
 // pattern, and that is where false echoes come from: the copy repeats at the wrong
 // distance and then propagates across the row. Here a gap starts new threads.
-function traceThreads(depth, w, h, repeat, depthScale, fine) {
+export function traceThreads(depth, w, h, repeat, depthScale, fine) {
     const W = w * fine, P = repeat * fine, origin = (W - P) >> 1;
     const sep = new Float32Array(W), sepR = new Float32Array(W), sepL = new Float32Array(W);
     const linkR = new Uint8Array(W), linkL = new Uint8Array(W);
@@ -334,7 +334,7 @@ function weaveRow(target, w, hold, sepR, sepL, linkR, linkL, offset, out, tmp) {
 }
 
 // Light the object from the upper left, with a soft dark halo behind it.
-function lightSurface(depth, w, h, repeat) {
+export function lightSurface(depth, w, h, repeat) {
     const smooth = blur(depth, w, h, repeat * 0.02);
     const halo = blur(depth, w, h, repeat * 0.16);
     const out = new Float32Array(w * h);
@@ -360,7 +360,7 @@ function lightSurface(depth, w, h, repeat) {
 
 // Trace a line just inside the edge of the object, and along folds where one part
 // of it passes in front of another, so that it lies on the near surface.
-function traceOutline(depth, mask, w, h, width) {
+export function traceOutline(depth, mask, w, h, width) {
     const STEP = 0.07, FOLD = 0.2, far = width + 2, dist = new Float32Array(w * h).fill(far);
     const reach = (p, q, cost) => {
         if (dist[q] + cost < dist[p] && Math.abs(depth[p] - depth[q]) < STEP && mask[p]) dist[p] = dist[q] + cost;
@@ -419,6 +419,8 @@ function continueLines(line, w, h, repeat) {
     return out;
 }
 
+export const parseColor = (color) => [1, 3, 5].map(i => parseInt((color || '#140c28').slice(i, i + 2), 16) / 255);
+
 // Find the threads that pass through a line on the surface. Returns its strength
 // on each thread.
 function lineThreads(line, depth, { ids, count, W, w, h, fine, repeat }, depthScale) {
@@ -471,15 +473,9 @@ export function recommendDepth(source, w, h, params) {
 ///////////////////////////////////////////////////////////////////////////////
 // RENDER
 
-// Pass the same `cache` object with every job that has the same depth map, and only
-// the stages that a change affects are done again.
-export function renderStereogram(job, onProgress = () => {}) {
-    const { width: w, height: h, params } = job;
-    const count = w * h;
-    const repeat = Math.round(w / params.repeatCount);
-
-    const cache = job.cache || {};
-    const stage = (name, inputs, work) => {
+// Remember the result of each stage in the job's cache, until its inputs change.
+export function makeStages({ cache = {} }) {
+    return (name, inputs, work) => {
         const key = JSON.stringify(inputs);
         if (cache[name]?.key !== key) {
             cache[name] = null;  // let go of the old one first
@@ -487,6 +483,16 @@ export function renderStereogram(job, onProgress = () => {}) {
         }
         return cache[name].result;
     };
+}
+
+// Pass the same `cache` object with every job that has the same depth map, and only
+// the stages that a change affects are done again.
+export function renderStereogram(job, onProgress = () => {}) {
+    const { width: w, height: h, params } = job;
+    const count = w * h;
+    const repeat = Math.round(w / params.repeatCount);
+
+    const stage = makeStages(job);
 
     const depth = stage('depth', [params.invert], () => conditionDepth(job.depth, w, h, params.invert));
     onProgress(0.05);
@@ -540,7 +546,7 @@ export function renderStereogram(job, onProgress = () => {}) {
         const own = lineThreads(continueLines(traced, w, h, repeat), depth, threads, params.depthScale);
         return edges.map((e, slot) => Math.max(e, own[slot / down | 0]));
     }) : null;
-    const ink = [1, 3, 5].map(i => parseInt((outlineColor || '#140c28').slice(i, i + 2), 16) / 255);
+    const ink = parseColor(outlineColor);
     onProgress(0.75);
 
     // Compose, averaging the fine samples inside each pixel.

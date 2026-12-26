@@ -4,8 +4,9 @@
 // Page: controls, depth sources and display. The rendering itself lives in
 // engine.js and runs in worker.js.
 
+import { isModel, parseModel, renderModel, turnBy } from './model.js';
 import { PALETTES } from './patterns.js';
-import { BACKDROPS, SUBJECTS } from './subjects.js';
+import { BACKDROPS, SUBJECTS, renderSubject } from './subjects.js';
 
 const PI = Math.PI;
 const byId = (id) => document.getElementById(id);
@@ -26,6 +27,8 @@ const offCtx    = offCanvas.getContext('2d', { willReadFrequently: true });
 // STATE
 
 let uploadedDepth = null;     // image element, when the depth map is an upload
+let uploadedModel = null;     // triangles, when a 3D model is
+let turn = null;              // how far the object is turned, see model.js
 let hasPatternImage = false;
 let lastResult = null;        // { image, repeat } of the finished render
 
@@ -65,6 +68,7 @@ function startRender() {
     const params = getParams();
     if (params.pattern === 'custom' && !hasPatternImage) {
         showStatus('Upload a pattern image to use this style');
+        canvasWrapper.classList.remove('turning');
         return;
     }
     showStatus('');
@@ -75,6 +79,7 @@ function startRender() {
 function finishRender() {
     busy = false;
     setProgress(1);
+    if (!renderPending && !drag) canvasWrapper.classList.remove('turning');
     if (renderPending) { renderPending = false; startRender(); }
 }
 
@@ -91,6 +96,7 @@ const getResolution = () => resolutionSelect.value.split('x').map(Number);
 
 function getParams() {
     return {
+        view:         viewSelect.value,
         depthScale:   parseFloat(depthSlider.value),
         repeatCount:  parseInt(repeatSlider.value),
         invert:       invertCheck.checked,
@@ -119,7 +125,7 @@ function present() {
     mainCanvas.width = image.width;
     mainCanvas.height = image.height;
     mainCtx.putImageData(image, 0, 0);
-    if (dotsCheck.checked) drawConvergenceDots(repeat);
+    if (dotsCheck.checked && repeat) drawConvergenceDots(repeat);
 }
 
 function drawConvergenceDots(repeat) {
@@ -238,9 +244,9 @@ let sourceRequest = 0;
 async function updateDepth() {
     const request = ++sourceRequest, source = presetSelect.value;
     if (source === 'text') sendTextDepth();
-    else if (SUBJECTS[source]) {
+    else if (canTurn()) {
         const [width, height] = getResolution();
-        worker.postMessage({ type: 'depth', subject: source, width, height, backdrop: backdropSelect.value });
+        worker.postMessage({ type: 'depth', subject: source, model: !source, turn, width, height, backdrop: backdropSelect.value });
     } else {
         try {
             const image = source ? await loadImage(source) : uploadedDepth;
@@ -256,9 +262,18 @@ async function updateDepth() {
 }
 
 async function loadFileAsDepth(file) {
-    try { uploadedDepth = await loadFile(file); }
-    catch { showStatus('Could not read that image'); return; }
+    if (isModel(file.name)) {
+        try { uploadedModel = parseModel(await file.arrayBuffer(), file.name); }
+        catch (e) { showStatus('Could not read that model: ' + e.message); return; }
+        worker.postMessage({ type: 'model', triangles: uploadedModel });
+        uploadedDepth = null;
+    } else {
+        try { uploadedDepth = await loadFile(file); }
+        catch { showStatus('Could not read that image'); return; }
+        uploadedModel = null;
+    }
     presetSelect.value = '';
+    resetTurn();
     syncVisibility();
     updateDepth();
 }
@@ -281,17 +296,91 @@ async function loadFileAsPattern(file) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// TURNING
+//
+// Dragging shows a small shaded view of the object, drawn right here so that it keeps
+// up. The picture itself is made again on letting go.
+
+const canvasWrapper = byId('canvasWrapper'), turnCanvas = byId('turnCanvas');
+let drag = null, previewSize = 0;
+
+function canTurn() { return !!SUBJECTS[presetSelect.value] || !presetSelect.value && !!uploadedModel; }
+
+// Models start at an angle, since many are plain from the front.
+function resetTurn() { turn = presetSelect.value ? null : turnBy(null, -0.5, 0.3); }
+
+function drawPreview() {
+    const started = performance.now(), [fullW, fullH] = getResolution();
+    const w = previewSize, h = Math.round(w * fullH / fullW), subject = presetSelect.value;
+    const depth = subject ? renderSubject(subject, w, h, turn) : renderModel(uploadedModel, turn, w, h);
+    const image = new ImageData(w, h), steep = w * 0.25;
+    for (let y = 0, p = 0; y < h; y++)
+        for (let x = 0; x < w; x++, p++) {
+            const d = depth[p], a = depth[p - 1] ?? d, b = depth[p - w] ?? d;
+            // Light it from the slope, except across an edge.
+            const dx = a && Math.abs(d - a) < 0.15 ? (d - a) * steep : 0, dy = b && Math.abs(d - b) < 0.15 ? (d - b) * steep : 0;
+            const lit = d ? (0.45 + 0.35 * d) * Math.max(0.15, (0.5 * dx + 0.6 * dy + 0.8) / Math.hypot(1, dx, dy)) * 1.5 : 0.09;
+            image.data.set([lit * 215, lit * 230, lit * 255, 255], p * 4);
+        }
+    turnCanvas.width = w;
+    turnCanvas.height = h;
+    turnCanvas.style.width = mainCanvas.clientWidth + 'px';
+    turnCanvas.style.height = mainCanvas.clientHeight + 'px';
+    turnCanvas.getContext('2d').putImageData(image, 0, 0);
+    // Settle on a size that keeps up with the mouse.
+    const time = performance.now() - started;
+    if (time > 40) previewSize = Math.max(120, Math.round(w * 0.75));
+    else if (time < 12) previewSize = Math.min(640, Math.round(w * 1.2));
+}
+
+canvasWrapper.addEventListener('pointerdown', (e) => {
+    if (drag || e.button || !canTurn() || document.fullscreenElement) return;
+    e.preventDefault();
+    canvasWrapper.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, frame: 0 };
+    previewSize = 240;
+});
+canvasWrapper.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== drag?.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const speed = 4 / Math.min(mainCanvas.clientWidth, mainCanvas.clientHeight);
+    turn = turnBy(turn, dx * speed, dy * speed);
+    drag.frame ||= requestAnimationFrame(() => {
+        if (!drag) return;
+        drag.frame = 0;
+        drawPreview();
+        canvasWrapper.classList.add('turning');
+    });
+});
+for (const type of ['pointerup', 'pointercancel'])
+    canvasWrapper.addEventListener(type, (e) => {
+        if (e.pointerId !== drag?.id) return;
+        const { moved } = drag;
+        drag = null;
+        if (moved) updateDepth();
+        else canvasWrapper.classList.remove('turning');
+    });
+turnResetBtn.addEventListener('click', () => { resetTurn(); updateDepth(); });
+
+///////////////////////////////////////////////////////////////////////////////
 // CONTROLS
 
 function syncVisibility() {
     const isText = presetSelect.value === 'text';
     textGroup.hidden = fontGroup.hidden = !isText;
+    turnGroup.hidden = !canTurn();
+    canvasWrapper.classList.toggle('turnable', canTurn());
     depthCanvas.style.display = showHeightCheck.checked ? 'block' : 'none';
 
     const pattern = patternSelect.value;
     const plain = ['dots', 'checkerboard', 'custom'].includes(pattern);
     const disable = (group, off) => group.classList.toggle('disabled', off);
     for (const group of [paletteGroup, satGroup, contrastGroup]) disable(group, plain);
+    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, viewSelect.value === 'glasses');
     disable(hueVarGroup, plain || paletteSelect.value !== 'random');
     disable(scaleGroup, pattern === 'custom');
     disable(grainGroup, ['dots', 'checkerboard'].includes(pattern));
@@ -318,13 +407,13 @@ for (const el of [seedInput, outlineColor]) el.addEventListener('input', debounc
 seedRandomBtn.addEventListener('click', () => { seedInput.value = randomSeed(); startRender(); });
 regenerateBtn.addEventListener('click', () => { newSeed(); startRender(); });
 
-for (const el of [patternSelect, paletteSelect, invertCheck])
+for (const el of [viewSelect, patternSelect, paletteSelect, invertCheck])
     el.addEventListener('change', () => { syncVisibility(); startRender(); });
 showHeightCheck.addEventListener('change', syncVisibility);
 dotsCheck.addEventListener('change', present);
 
 for (const el of [resolutionSelect, backdropSelect]) el.addEventListener('change', updateDepth);
-presetSelect.addEventListener('change', () => { syncVisibility(); updateDepth(); });
+presetSelect.addEventListener('change', () => { resetTurn(); syncVisibility(); updateDepth(); });
 textInput.addEventListener('input', updateDepth);
 fontSelect.addEventListener('change', updateDepth);
 
@@ -358,8 +447,9 @@ resetBtn.addEventListener('click', () => {
     for (const slider of sliders) { slider.value = slider.defaultValue; showValue(slider); }
     for (const el of document.querySelectorAll('.sidebar input[type="checkbox"]')) el.checked = el.defaultChecked;
     outlineColor.value = outlineColor.defaultValue;
-    const source = () => resolutionSelect.value + backdropSelect.value, oldSource = source();
-    for (const select of [patternSelect, paletteSelect, resolutionSelect, backdropSelect])
+    const source = () => resolutionSelect.value + backdropSelect.value + turn, oldSource = source();
+    resetTurn();
+    for (const select of [viewSelect, patternSelect, paletteSelect, resolutionSelect, backdropSelect])
         select.value = [...select.options].find(o => o.defaultSelected)?.value ?? select.options[0].value;
     syncVisibility();
     if (source() !== oldSource) updateDepth();
@@ -391,7 +481,9 @@ canvasArea.addEventListener('drop', (e) => {
     dragCounter = 0;
     dropOverlay.classList.remove('active');
     const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith('image/')) loadFileAsDepth(file);
+    if (!file) return;
+    if (file.type.startsWith('image/') || isModel(file.name)) loadFileAsDepth(file);
+    else showStatus('Drop an image, or a 3D model saved as OBJ or STL');
 });
 
 ///////////////////////////////////////////////////////////////////////////////

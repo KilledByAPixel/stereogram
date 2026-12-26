@@ -160,11 +160,16 @@ export const SUBJECTS = {
 
 // Find how near the surface is at every pixel, or -9 where there is none. Big sizes
 // start from a half size version and only march again where it has an edge.
-function marchSubject(subject, w, h) {
+function marchSubject(subject, turn, w, h) {
     const { field, tilt, zoom = 1 } = subject;
     const out = new Float32Array(w * h), size = min(w, h * zoom) * 0.46;
     const [sa, sb, sc] = tilt.map(sin), [ca, cb, cc] = tilt.map(cos);
-    const view = (x, y, z) => {  // undo the tilt
+    const [a, b, c, d, e, f, g, i, j] = turn || [];
+    const view = (x, y, z) => {  // undo the turn and the tilt
+        if (turn) {
+            const u = a * x + d * y + g * z, v = b * x + e * y + i * z;
+            z = c * x + f * y + j * z; x = u; y = v;
+        }
         let t = x * cc + y * sc; y = y * cc - x * sc; x = t;
         t = y * ca + z * sa; z = z * ca - y * sa; y = t;
         t = x * cb - z * sb; z = z * cb + x * sb;
@@ -186,7 +191,7 @@ function marchSubject(subject, w, h) {
     const marchPixel = (px, py, z) => march((px + 0.5 - w / 2) / size, (h / 2 - py - 0.5) / size, z, 0.0015);
 
     if (w * h > 1.3e6) {
-        const hw = w >> 1, hh = h >> 1, half = marchSubject(subject, hw, hh);
+        const hw = w >> 1, hh = h >> 1, half = marchSubject(subject, turn, hw, hh);
         for (let y = 0, p = 0; y < h; y++) {
             const v = clamp(y / 2 - 0.25, 0, hh - 1), y0 = min(hh - 2, v | 0), fy = v - y0;
             for (let x = 0; x < w; x++, p++) {
@@ -216,9 +221,9 @@ function marchSubject(subject, w, h) {
 }
 
 // Render a subject to a depth map: 0 is the backdrop, objects span 0.25 to 1 so
-// they float clear of it.
-export function renderSubject(name, w, h) {
-    const out = marchSubject(SUBJECTS[name], w, h);
+// they float clear of it. Turn is a rotation from model.js.
+export function renderSubject(name, w, h, turn) {
+    const out = marchSubject(SUBJECTS[name], turn, w, h);
     let lo = 1, hi = -1;
     for (const z of out) if (z > -8) { if (z < lo) lo = z; if (z > hi) hi = z; }
     for (let p = 0; p < out.length; p++)

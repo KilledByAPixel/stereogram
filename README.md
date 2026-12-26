@@ -1,6 +1,6 @@
 # Stereogram Generator
 
-A browser-based tool for generating 3D autostereograms (Magic Eye style images) from depth maps. Pure HTML/JS, no build step, no dependencies.
+A browser-based tool for generating 3D autostereograms (Magic Eye style images) from 3D models, text and depth maps. Pure HTML/JS, no build step, no dependencies.
 
 ![A rubber duck hidden in a pattern of tiny rubber ducks](images/duck.jpg)
 
@@ -10,6 +10,8 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 
 ### Depth sources
 - Built-in objects: rubber duck, shark, torus knot, ringed planet, heart, gears, coral ball, Christmas tree, snowman
+- **Your own 3D models**: drop in an OBJ or STL file
+- Drag the picture to turn a model or built-in object to any angle
 - Built-in depth maps: box frame, sphere, ring, pyramid, waves
 - 3D text with selectable font, wrapped to fill the picture
 - **Backdrops** put a bowl, ripples, waves or a sea floor behind the object instead of a flat wall
@@ -23,6 +25,7 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 - Ten color palettes, plus random ones generated from the seed
 
 ### Controls
+- **View** switches between a stereogram and an anaglyph for red and cyan **3D glasses**, with no eye tricks needed
 - **Depth Intensity**, with an **Auto** button that picks a strong setting that should still be comfortable to view
 - **Repeat Count**, **Invert Depth**
 - **Object Light** lights the hidden object and drops a soft shadow behind it
@@ -40,7 +43,7 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 
 ## Usage
 
-1. Pick an object, type some 3D text, or drag your own grayscale image onto the canvas (white = near, black = far).
+1. Pick an object, type some 3D text, or drag your own 3D model or grayscale image (white = near, black = far) onto the canvas.
 2. Click **Surprise Me** until you like the pattern, then tweak the sliders.
 3. View with the **parallel viewing method**: relax your eyes and look *through* the screen as if focusing on something far behind it. The repeating pattern will shift and a 3D shape will emerge. When the two convergence dots become three, you're aligned.
 
@@ -55,7 +58,7 @@ When you fuse a stereogram, each point on the hidden surface is seen at two plac
 3. **Paint.** Put artwork straight onto the threads: paint one fish at one spot in the picture, and it appears at every other copy of the threads it touches. The object's edge would cut some of those copies in half, so the front layer looks for spots where every copy stays whole. Smooth patterns are blended across the cuts instead.
 4. **Weave.** Spread the object's own light and color along the threads. Brightness is held close to constant on each thread because depth perception relies on it, while color is allowed to vary more.
 
-The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
+The code is plain JavaScript: `engine.js` (the algorithm), `patterns.js` (artwork), `subjects.js` (built-in objects), `model.js` (3D model files), `glasses.js` (the red and cyan view), `worker.js` and `stereogram.js` (the page). It uses modules, so to run it locally serve the folder with any web server rather than opening the file directly.
 
 ## Examples
 
