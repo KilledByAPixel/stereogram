@@ -127,7 +127,7 @@ export function makePalette(params) {
 // NOISE
 
 // Tileable gradient noise, roughly -1 to 1.
-export function makeNoise(seed) {
+function makeNoise(seed) {
     const random = makeRandom(seed), table = new Uint16Array(1024);
     const gx = new Float32Array(512), gy = new Float32Array(512);
     for (let i = 0; i < 512; i++) {
@@ -152,7 +152,7 @@ export function makeNoise(seed) {
             mix(gx[c] * fx + gy[c] * (fy - 1), gx[d] * (fx - 1) + gy[d] * (fy - 1), u), v);
     };
 }
-export function fbm(noise, x, y, nx, ny, octaves) {
+function fbm(noise, x, y, nx, ny, octaves) {
     let sum = 0, gain = 0.6, f = 1;
     for (let i = 0; i < octaves; i++) {
         sum += gain * noise(x * f + i * 7, y * f + i * 3, nx * f, ny * f);

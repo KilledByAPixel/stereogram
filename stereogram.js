@@ -274,6 +274,7 @@ async function loadFileAsDepth(file) {
     presetSelect.value = '';
     resetTurn();
     syncVisibility();
+    canvasWrapper.classList.toggle('fresh', canTurn());
     updateDepth();
 }
 
@@ -344,6 +345,7 @@ canvasWrapper.addEventListener('pointermove', (e) => {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     drag.moved = true;
+    canvasWrapper.classList.remove('fresh');
     drag.x = e.clientX;
     drag.y = e.clientY;
     const speed = 4 / Math.min(mainCanvas.clientWidth, mainCanvas.clientHeight);
@@ -379,11 +381,12 @@ function syncVisibility() {
     const plain = ['dots', 'checkerboard', 'custom'].includes(pattern);
     const disable = (group, off) => group.classList.toggle('disabled', off);
     for (const group of [paletteGroup, satGroup, contrastGroup]) disable(group, plain);
-    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, pattern === 'glasses');
-    disable(hueVarGroup, plain || paletteSelect.value !== 'random');
-    disable(scaleGroup, pattern === 'custom');
-    disable(grainGroup, ['dots', 'checkerboard'].includes(pattern));
-    disable(seedGroup, ['checkerboard', 'custom'].includes(pattern));
+    const glasses = pattern === 'glasses', ownColors = paletteSelect.value === 'random';
+    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, glasses);
+    disable(hueVarGroup, plain || !ownColors);
+    disable(scaleGroup, glasses || pattern === 'custom');
+    disable(grainGroup, glasses || ['dots', 'checkerboard'].includes(pattern));
+    disable(seedGroup, glasses && !ownColors || ['checkerboard', 'custom'].includes(pattern));
 }
 
 for (const [parent, list] of [[subjectOptions, SUBJECTS], [paletteSelect, PALETTES], [backdropSelect, BACKDROPS]])
@@ -412,7 +415,7 @@ showHeightCheck.addEventListener('change', syncVisibility);
 dotsCheck.addEventListener('change', present);
 
 for (const el of [resolutionSelect, backdropSelect]) el.addEventListener('change', updateDepth);
-presetSelect.addEventListener('change', () => { resetTurn(); syncVisibility(); updateDepth(); });
+presetSelect.addEventListener('change', () => { canvasWrapper.classList.remove('fresh'); resetTurn(); syncVisibility(); updateDepth(); });
 textInput.addEventListener('input', updateDepth);
 fontSelect.addEventListener('change', updateDepth);
 

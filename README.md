@@ -22,7 +22,7 @@ A browser-based tool for generating 3D autostereograms (Magic Eye style images) 
 - Liquid silk, leaves, blossoms, gems, fish, stars, hearts, snowflakes and mosaic
 - Gradient, warped and pixelated noise, random dots, checkerboard
 - Upload your own tileable image
-- **3D Glasses** draws the object as a solid for red and cyan glasses instead of hiding it, with no eye tricks needed
+- **3D Glasses** draws the object as a plain solid for red and cyan glasses instead of hiding it in a pattern, with no eye tricks needed
 - Ten color palettes, plus random ones generated from the seed
 
 ### Controls

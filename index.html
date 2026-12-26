@@ -192,6 +192,18 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
 .canvas-wrapper.turnable { cursor: grab; touch-action: pinch-zoom; }
 .canvas-wrapper.turning { cursor: grabbing; }
 .canvas-wrapper.turning #turnCanvas { display: block; }
+.turn-hint {
+    position: absolute;
+    bottom: 16px;
+    padding: 8px 16px;
+    background: rgba(0, 0, 0, 0.75);
+    border-radius: 20px;
+    color: #fff;
+    font-size: 15px;
+    display: none;
+    pointer-events: none;
+}
+.canvas-wrapper.fresh .turn-hint { display: block; }
 #mainCanvas:fullscreen { max-height: 100vh; }
 .drop-overlay {
     position: absolute;
@@ -456,6 +468,7 @@ input[type="color"] { width: 28px; height: 18px; padding: 0; background: none; b
             <canvas id="mainCanvas"></canvas>
             <canvas id="depthCanvas"></canvas>
             <canvas id="turnCanvas"></canvas>
+            <div class="turn-hint">Drag to turn your model</div>
             <div class="drop-overlay" id="dropOverlay">Drop a 3D model or depth map here</div>
         </div>
         <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>
