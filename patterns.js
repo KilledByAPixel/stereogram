@@ -10,7 +10,8 @@
 // range of feature sizes.
 //
 // A "cloth" is the set of threads being painted. Each thread has `down` samples,
-// stacked vertically within its pixel, and `data` holds their colors.
+// stacked vertically within its pixel. `data` holds their colors, and `edges` how much
+// each is covered by the outline of a shape.
 
 const clamp = (v, min=0, max=1) => v < min ? min : v > max ? max : v;
 const mod = (a, b) => ((a % b) + b) % b;
@@ -273,20 +274,32 @@ function subjectShape({ depth, w, h }) {
     };
 }
 
-// Shapes are baked into a grid once: [height, tone, slope across, slope down] at
-// each point of the -1..1 square, with a height of -1 outside the shape.
-const BAKED = 512;
+// Shapes are baked into a grid once: [height, tone, slope across, slope down,
+// distance to the edge] at each point of the -1..1 square, with a height of -1
+// outside the shape.
+const BAKED = 512, FIELDS_PER = 5;
 function bakeShape(shape, radius) {
-    const out = new Float32Array(BAKED * BAKED * 4), e = 0.7 / radius;
+    const out = new Float32Array(BAKED * BAKED * FIELDS_PER), e = 0.7 / radius;
     for (let j = 0, q = 0; j < BAKED; j++)
-        for (let i = 0; i < BAKED; i++, q += 4) {
+        for (let i = 0; i < BAKED; i++, q += FIELDS_PER) {
             const x = (i + 0.5) * 2 / BAKED - 1, y = (j + 0.5) * 2 / BAKED - 1, hit = shape(x, y);
             if (!hit) { out[q] = -1; continue; }
             const across = shape(x + e, y), down = shape(x, y + e);
             out[q] = hit[0]; out[q + 1] = hit[1];
             out[q + 2] = ((across ? across[0] : -0.25) - hit[0]) / e;
             out[q + 3] = ((down ? down[0] : -0.25) - hit[0]) / e;
+            out[q + 4] = 9;
         }
+    // Distances spread in from outside, one sweep each way.
+    const N = FIELDS_PER, row = BAKED * N, unit = 2 / BAKED;
+    const from = (q, near, cost) => {
+        const d = (out[near] === -1 || out[near] === undefined ? 0 : out[near + 4]) + cost * unit;
+        if (d < out[q + 4]) out[q + 4] = d;
+    };
+    for (let q = 0; q < out.length; q += N)
+        if (out[q] !== -1) { from(q, q - N, 1); from(q, q - row, 1); from(q, q - row - N, 1.41); from(q, q - row + N, 1.41); }
+    for (let q = out.length - N; q >= 0; q -= N)
+        if (out[q] !== -1) { from(q, q + N, 1); from(q, q + row, 1); from(q, q + row + N, 1.41); from(q, q + row - N, 1.41); }
     return out;
 }
 
@@ -295,13 +308,13 @@ function bakeShape(shape, radius) {
 // cut, so the front layer looks for spots where every copy is whole and lets the
 // edges fall between stamps.
 function paintStamps(cloth, shape, base, random, palette, spin) {
-    const { ids, roots, copy, count, W, w, h, fine, data, down, lift, maxLift, tears } = cloth;
+    const { ids, roots, copy, count, W, w, h, fine, data, down, lift, maxLift, tears, edges, lineWidth } = cloth;
     const filled = new Uint8Array(count * down), owner = new Uint32Array(count * down), shadow = new Float32Array(count * down).fill(1);
     const baked = bakeShape(shape, base);
     let empty = count * down, stamps = 0, lastTone = random();
     const at = (x, y) => {
         const i = (x + 1) * BAKED / 2 | 0, j = (y + 1) * BAKED / 2 | 0;
-        return x <= -1 || y <= -1 || i >= BAKED || j >= BAKED ? -1 : (j * BAKED + i) * 4;
+        return x <= -1 || y <= -1 || i >= BAKED || j >= BAKED ? -1 : (j * BAKED + i) * FIELDS_PER;
     };
 
     const stamp = (cx, cy, radius, angle, shade) => {
@@ -327,6 +340,7 @@ function paintStamps(cloth, shape, base, random, palette, spin) {
                     continue;
                 }
                 filled[slot] = 1; empty--; owner[slot] = number;
+                edges[slot] = clamp(lineWidth + 0.5 - baked[q + 4] * radius);
                 const gx = baked[q + 2] * cos - baked[q + 3] * sin, gy = baked[q + 2] * sin + baked[q + 3] * cos;
                 const inv = 1 / Math.sqrt(1 + gx * gx + gy * gy);
                 const lit = Math.max(0, (0.5 * gx + 0.62 * gy + 0.6) * inv);
@@ -395,7 +409,7 @@ function paintStamps(cloth, shape, base, random, palette, spin) {
         for (let v = 0; v < down; v++) {
             const l = ids[p - 1] * down + v, r = ids[p + 1] * down + v, far = ids[p + 2] * down + v, slot = id * down + v;
             if (owner[l] !== owner[slot] && (owner[l] === owner[r] || owner[l] === owner[far])) {
-                owner[slot] = owner[l];
+                owner[slot] = owner[l]; edges[slot] = edges[l];
                 for (let c = 0; c < 3; c++) data[slot * 3 + c] = data[l * 3 + c];
             }
         }
@@ -425,7 +439,7 @@ const FIELDS = {
 };
 
 function paintField(cloth, { size, emboss, cycles, value }, params, palette) {
-    const { data, ids, roots, count, W, h, fine, repeat, origin, ends, down, cell, lift, near } = cloth;
+    const { data, ids, roots, count, W, h, fine, repeat, origin, ends, down, cell, lift, near, edges, lineWidth } = cloth;
     const noise = makeNoise(params.seed + 1);
     const nx = Math.max(1, Math.round(params.textureScale / size)), unit = repeat / nx;
     const ny = Math.max(1, Math.ceil(h / unit)), field = new Float32Array(count);
@@ -446,10 +460,13 @@ function paintField(cloth, { size, emboss, cycles, value }, params, palette) {
         const p = roots[id], v = field[id], step = p % W < W - fine ? fine : -fine;
         const right = field[ids[p + step]], below = p + W < W * h ? field[ids[p + W]] : v;
         const slope = (right - v) * Math.sign(step) * 0.6 + (below - v) * 0.8;
-        const gain = 1 + clamp(slope * emboss, -0.5, 0.6);
+        const gain = 1 + clamp(slope * emboss, -0.5, 0.6), steep = hypot(right - v, below - v) || 1;
         for (let k = 0; k < down; k++) {
             const part = Math.abs(below - v) < 0.2 ? mix(v, below, (k + 0.5) / down - 0.5) : v;
             const at = Math.abs(((part * cycles) % 2 + 2) % 2 - 1);  // back and forth
+            // Contour lines, all the same width however steep the field is.
+            const level = part * cycles * 2, off = Math.abs(level - Math.round(level)) / (cycles * 2);
+            edges[id * down + k] = 0.7 * clamp(lineWidth / 2 + 0.5 - off / steep);
             const i = Math.round((1 - at) * LUT_SIZE) * 3, q = (id * down + k) * 3;
             for (let c = 0; c < 3; c++) data[q + c] = palette.lut[i + c] * gain;
         }
@@ -481,7 +498,7 @@ function mend({ ids, count, W, h, fine, repeat, near }, field) {
 
 // Stained glass: shaded cells with dark leading between them.
 function paintMosaic(cloth, palette, random) {
-    const { ids, copy, count, W, h, fine, data, down, cell } = cloth, slots = count * down;
+    const { ids, copy, count, W, h, fine, data, down, cell, edges } = cloth, slots = count * down;
     const d1 = new Float32Array(slots).fill(1e9), d2 = new Float32Array(slots).fill(1e9);
     const v1 = new Float32Array(slots * 2), v2 = new Float32Array(slots * 2), owner = new Int32Array(slots);
     const sites = [], reach = cell * 2.1;
@@ -511,6 +528,7 @@ function paintMosaic(cloth, palette, random) {
         const [tone, turn] = sites[owner[s]], vx = v1[s * 2], vy = v1[s * 2 + 1];
         const ex = v2[s * 2] - vx, ey = v2[s * 2 + 1] - vy, len = hypot(ex, ey) || 1;
         const edge = d2[s] > 1e8 ? 1 : (d2[s] - d1[s]) / (2 * len);
+        edges[s] = 1 - smooth(0.05, 0.11, edge);
         const bevel = 1 - smooth(0.04, 0.3, edge);
         const lit = 1 - bevel * 0.55 * (ex * 0.6 + ey * 0.8) / len;
         const sheen = 0.12 * Math.sin((vx * Math.cos(turn) + vy * Math.sin(turn)) * 7);
@@ -716,7 +734,8 @@ export function paintThreads(threads, params, subject) {
     let maxLift = 0;
     if (lift) for (let id = 0; id < count; id++) maxLift = Math.max(maxLift, lift[id] /= length[id]);
 
-    const cloth = { ...threads, data, down, copy, lift, maxLift, cell };
+    const edges = new Float32Array(count * down), lineWidth = Math.max(0.8, repeat * 0.009);
+    const cloth = { ...threads, data, edges, lineWidth, down, copy, lift, maxLift, cell };
     if (TILES[pattern] || pattern === 'custom') {
         const nx = Math.max(2, Math.round(params.textureScale)), ny = Math.max(2, Math.ceil(h * nx / repeat));
         const tw = repeat * fine, th = Math.round(ny * tw / nx);
@@ -734,5 +753,5 @@ export function paintThreads(threads, params, subject) {
         else paintField(cloth, FIELDS[pattern] || FIELDS.silk, params, palette);
     }
     if (params.grain && pattern !== 'dots' && pattern !== 'checkerboard') addGrain(cloth, params.grain, random);
-    return { data, down, near: palette.near, far: palette.far };
+    return { data, edges, down, near: palette.near, far: palette.far };
 }

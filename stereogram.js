@@ -99,7 +99,6 @@ function getParams() {
         relief:       parseFloat(reliefSlider.value),
         outline:      parseFloat(outlineSlider.value),
         outlineColor: outlineColor.value,
-        spotlight:    parseFloat(spotlightSlider.value),
         pattern:      patternSelect.value,
         palette:      paletteSelect.value,
         textureScale: parseFloat(scaleSlider.value),

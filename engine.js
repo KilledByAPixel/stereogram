@@ -15,8 +15,8 @@
 //   2. linkRow         find the links, dropping points only one eye can see
 //   3. traceThreads    follow the links and number the threads
 //   4. paintThreads    paint artwork straight onto them (see patterns.js)
-//   5. weaveRow        spread the object's own light and color along threads
-//   6. project         mark the object with an outline or spotlight, if wanted
+//   5. lineThreads     outline the object, if wanted
+//   6. weaveRow        spread the object's own light and color along threads
 //   7. compose         put it all together, antialiased
 
 import { paintThreads } from './patterns.js';
@@ -351,18 +351,17 @@ function lightSurface(depth, w, h, repeat) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// OUTLINE AND SPOTLIGHT
+// OUTLINE
 //
-// These mark the object where each eye sees it and nowhere else, rather than along
-// whole threads. In the flat picture that leaves two copies, shifted apart and cut
-// up by the pattern. When the eyes fuse it the two land on top of each other, right
-// on the object. One eye also sees each copy a repeat too early or too late, but
-// only one, so that ghost stays faint.
+// A line along the object's edge, painted onto the threads like any other artwork.
+// It repeats across the whole picture, where it mixes with the lines around the
+// shapes in the pattern, and both eyes agree on every copy. Only the copy that lies
+// on a real edge has a drop in depth beside it, so that is the one that stands out.
 
 // Trace a line just inside the edge of the object, and along folds where one part
 // of it passes in front of another, so that it lies on the near surface.
 function traceOutline(depth, mask, w, h, width) {
-    const STEP = 0.07, far = width + 2, dist = new Float32Array(w * h).fill(far);
+    const STEP = 0.07, FOLD = 0.2, far = width + 2, dist = new Float32Array(w * h).fill(far);
     const reach = (p, q, cost) => {
         if (dist[q] + cost < dist[p] && Math.abs(depth[p] - depth[q]) < STEP && mask[p]) dist[p] = dist[q] + cost;
     };
@@ -371,7 +370,7 @@ function traceOutline(depth, mask, w, h, width) {
             const p = y * w + x;
             if (mask[p] < 0.5) continue;
             for (const q of [p - 1, p + 1, p - w, p + w])
-                if (mask[q] < 0.5 || depth[p] - depth[q] > STEP) dist[p] = 0.5;
+                if (mask[q] < 0.5 || depth[p] - depth[q] > FOLD) dist[p] = 0.5;
         }
     for (let y = 1; y < h - 1; y++)
         for (let x = 1; x < w - 1; x++) {
@@ -386,28 +385,26 @@ function traceOutline(depth, mask, w, h, width) {
     return dist.map(d => clamp(width + 0.5 - d));
 }
 
-// Project a target from the surface into the picture, combining its values at the
-// two points that the right and left eye see at each pixel.
-function project(target, depth, w, h, repeat, depthScale, sepR, sepL, combine) {
-    const out = new Float32Array(w * h), sep = new Float32Array(w);
-    const near = Math.max(2, repeat * 0.03);
-    let row = 0;
-    const pick = (x, s) => {
-        x = clamp(x, 0, w - 1.001);
-        // An eye can look past the object's edge to background that lies behind it,
-        // so only count what is there at the right distance.
-        const i = x | 0, t = x - i;
-        const a = Math.abs(sep[i] - s) < near ? target[row + i] : 0;
-        const b = Math.abs(sep[i + 1] - s) < near ? target[row + i + 1] : 0;
-        return a + (b - a) * t;
-    };
-    for (; row < w * h; row += w) {
-        for (let x = 0; x < w; x++) sep[x] = separation(depth[row + x], repeat, depthScale);
-        for (let i = 0; i < w; i++) {
-            const r = sepR[row + i], l = sepL[row + i];
-            out[row + i] = combine(pick(i - r / 2, r), pick(i + l / 2, l));
+// Find the threads that pass through a line on the surface. Returns its strength
+// on each thread.
+function lineThreads(line, depth, { ids, count, W, w, h, fine, repeat }, depthScale) {
+    const out = new Float32Array(count), parts = fine * 2;
+    for (let y = 0; y < h; y++)
+        for (let x = 1; x < w - 1; x++) {
+            const p = y * w + x, a = line[p];
+            if (!a) continue;
+            for (let k = 0; k < parts; k++) {
+                const t = (k + 0.5) / parts - 0.5, q = t < 0 ? p - 1 : p + 1;
+                const lean = Math.abs(depth[q] - depth[p]) < 0.05 ? (depth[q] - depth[p]) * Math.abs(t) : 0;
+                const half = separation(depth[p] + lean, repeat, depthScale) / 2;
+                for (const side of [-half, half]) {
+                    const i = Math.floor((x + 0.5 + t + side) * fine);
+                    if (i < 0 || i >= W) continue;
+                    const id = ids[y * W + i];
+                    if (a > out[id]) out[id] = a;
+                }
+            }
         }
-    }
     return out;
 }
 
@@ -478,8 +475,8 @@ export function renderStereogram(job, onProgress = () => {}) {
     onProgress(0.3);
 
     // Everything but the object's own light and color goes into the paint.
-    const { glow, depthColor, outline, outlineColor, spotlight, ...art } = params;
-    const { data, down, near, far } = stage('paint', [art, job.patternVersion], () => {
+    const { glow, depthColor, outline, outlineColor, ...art } = params;
+    const { data, edges, down, near, far } = stage('paint', [art, job.patternVersion], () => {
         const lift = params.relief &&
             blur(depth, w, h, repeat * 0.05).map(v => v * params.relief * repeat * 1.5);
         return paintThreads(threads, params, { depth, w, h, lift, image: job.patternImage });
@@ -502,31 +499,29 @@ export function renderStereogram(job, onProgress = () => {}) {
     if (glow) light = weave(lightSurface(depth, w, h, repeat), 0.8);
     if (depthColor) warmth = weave(depth, 0.6);
 
-    // Which pixels of the depth map belong to the object. A map that fills the whole
-    // picture has no background, so there it is a matter of degree.
-    const mask = outline || spotlight ? job.mask || depth.map(d => d > 0.02 ? 1 : 0) : null;
-    const cast = (target, combine) =>
-        project(target, depth, w, h, repeat, params.depthScale, sepR, sepL, combine);
-    const line = outline ? stage('line', shape, () => cast(
-        traceOutline(depth, mask, w, h, Math.max(2.5, repeat * 0.035)), Math.max)) : null;
-    const spot = spotlight ? stage('spot', shape, () => {
-        let covered = 0;
-        for (const m of mask) covered += m;
-        return cast(covered > 0.97 * count ? depth : mask, (a, b) => a + b - 1);
+    // How much of each thread sample is covered by a line.
+    const lines = outline ? stage('lines', [art, job.patternVersion], () => {
+        const mask = job.mask || depth.map(d => d > 0.02 ? 1 : 0);
+        const traced = traceOutline(depth, mask, w, h, Math.max(2, repeat * 0.028));
+        const own = lineThreads(traced, depth, threads, params.depthScale);
+        return edges.map((e, slot) => Math.max(e, own[slot / down | 0]));
     }) : null;
-    const ink = [1, 3, 5].map(i => parseInt((outlineColor || '#ffffff').slice(i, i + 2), 16));
+    const ink = [1, 3, 5].map(i => parseInt((outlineColor || '#140c28').slice(i, i + 2), 16) / 255);
     onProgress(0.75);
 
     // Compose, averaging the fine samples inside each pixel.
     const pixels = new Uint8ClampedArray(count * 4);
     const shine = (glow || 0) * 1.1, tint = depthColor * 0.75, { ids } = threads;
-    const n = 255 / (fine * down), size = down * 3;
+    const n = 255 / (fine * down);
     for (let y = 0, p = 0, f = 0; y < h; y++) {
         for (let x = 0; x < w; x++, p++) {
             let r = 0, g = 0, b = 0;
             for (let k = 0; k < fine; k++)
-                for (let q = ids[f++] * size, end = q + size; q < end; q += 3) {
-                    r += data[q]; g += data[q + 1]; b += data[q + 2];
+                for (let slot = ids[f++] * down, last = slot + down; slot < last; slot++) {
+                    const q = slot * 3, a = lines ? lines[slot] * outline : 0;
+                    r += data[q] + (ink[0] - data[q]) * a;
+                    g += data[q + 1] + (ink[1] - data[q + 1]) * a;
+                    b += data[q + 2] + (ink[2] - data[q + 2]) * a;
                 }
             r *= n; g *= n; b *= n;
 
@@ -539,14 +534,6 @@ export function renderStereogram(job, onProgress = () => {}) {
             if (light) {
                 const gain = Math.exp(shine * light[p]);
                 r *= gain; g *= gain; b *= gain;
-            }
-            if (spot) {
-                const gain = Math.exp(spotlight * spot[p] * (spot[p] < 0 ? 0.9 : 0.35));
-                r *= gain; g *= gain; b *= gain;
-            }
-            if (line) {
-                const a = outline * line[p];
-                r += (ink[0] - r) * a; g += (ink[1] - g) * a; b += (ink[2] - b) * a;
             }
             const q = p * 4;
             pixels[q] = r; pixels[q + 1] = g; pixels[q + 2] = b; pixels[q + 3] = 255;
