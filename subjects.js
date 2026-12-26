@@ -6,6 +6,8 @@
 // Built-in objects, modeled as distance fields and ray marched straight to a
 // depth map at whatever size is needed, so silhouettes are always sharp.
 
+import { START } from './model.js';
+
 const { sin, cos, abs, max, min, atan2, sqrt, cbrt, PI } = Math;
 const hypot = (x, y, z=0) => sqrt(x * x + y * y + z * z);  // Math.hypot is very slow
 const clamp = (v, a=0, b=1) => v < a ? a : v > b ? b : v;
@@ -160,15 +162,15 @@ export const SUBJECTS = {
 
 // Find how near the surface is at every pixel, or -9 where there is none. Big sizes
 // start from a half size version and only march again where it has an edge.
-function marchSubject(subject, turn, w, h) {
+function marchSubject(subject, place, w, h) {
     const { field, tilt, zoom = 1 } = subject;
-    const out = new Float32Array(w * h), size = min(w, h * zoom) * 0.46;
+    const out = new Float32Array(w * h), size = min(w, h * zoom) * 0.46 * place.zoom;
+    const midX = w / 2 + place.x * h, midY = h / 2 + place.y * h, sy = sin(place.yaw), cy = cos(place.yaw);
     const [sa, sb, sc] = tilt.map(sin), [ca, cb, cc] = tilt.map(cos);
-    const [a, b, c, d, e, f, g, i, j] = turn || [];
-    const view = (x, y, z) => {  // undo the turn and the tilt
-        if (turn) {
-            const u = a * x + d * y + g * z, v = b * x + e * y + i * z;
-            z = c * x + f * y + j * z; x = u; y = v;
+    const view = (x, y, z) => {  // undo the spin and the tilt
+        if (sy || cy < 0) {
+            const up = y * ca + z * sa, back = z * ca - y * sa, front = back * cy + x * sy;
+            x = x * cy - back * sy; y = up * ca - front * sa; z = up * sa + front * ca;
         }
         let t = x * cc + y * sc; y = y * cc - x * sc; x = t;
         t = y * ca + z * sa; z = z * ca - y * sa; y = t;
@@ -188,10 +190,10 @@ function marchSubject(subject, turn, w, h) {
         }
         return -9;
     };
-    const marchPixel = (px, py, z) => march((px + 0.5 - w / 2) / size, (h / 2 - py - 0.5) / size, z, 0.0015);
+    const marchPixel = (px, py, z) => march((px + 0.5 - midX) / size, (midY - py - 0.5) / size, z, 0.0015);
 
     if (w * h > 1.3e6) {
-        const hw = w >> 1, hh = h >> 1, half = marchSubject(subject, turn, hw, hh);
+        const hw = w >> 1, hh = h >> 1, half = marchSubject(subject, place, hw, hh);
         for (let y = 0, p = 0; y < h; y++) {
             const v = clamp(y / 2 - 0.25, 0, hh - 1), y0 = min(hh - 2, v | 0), fy = v - y0;
             for (let x = 0; x < w; x++, p++) {
@@ -209,9 +211,9 @@ function marchSubject(subject, turn, w, h) {
     out.fill(-9);
     for (let by = 0; by < h; by += BLOCK)
         for (let bx = 0; bx < w; bx += BLOCK) {
-            const cx = (bx + BLOCK / 2 - w / 2) / size, cy = (h / 2 - by - BLOCK / 2) / size;
-            if (cx * cx + cy * cy > 1.2) continue;
-            const start = march(cx, cy, 1.05, thick);
+            const x = (bx + BLOCK / 2 - midX) / size, y = (midY - by - BLOCK / 2) / size;
+            if (x * x + y * y > 1.2) continue;
+            const start = march(x, y, 1.05, thick);
             if (start < -8) continue;
             for (let py = by; py < min(h, by + BLOCK); py++)
                 for (let px = bx; px < min(w, bx + BLOCK); px++)
@@ -221,9 +223,9 @@ function marchSubject(subject, turn, w, h) {
 }
 
 // Render a subject to a depth map: 0 is the backdrop, objects span 0.25 to 1 so
-// they float clear of it. Turn is a rotation from model.js.
-export function renderSubject(name, w, h, turn) {
-    const out = marchSubject(SUBJECTS[name], turn, w, h);
+// they float clear of it.
+export function renderSubject(name, w, h, place = START) {
+    const out = marchSubject(SUBJECTS[name], place, w, h);
     let lo = 1, hi = -1;
     for (const z of out) if (z > -8) { if (z < lo) lo = z; if (z > hi) hi = z; }
     for (let p = 0; p < out.length; p++)

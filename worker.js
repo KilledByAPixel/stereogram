@@ -19,8 +19,8 @@ function puff(mask) {
 const handlers = {
     depth(job) {
         ({ width, height } = job);
-        depth = job.subject ? renderSubject(job.subject, width, height, job.turn)
-            : job.model ? renderModel(model, job.turn, width, height)
+        depth = job.subject ? renderSubject(job.subject, width, height, job.place)
+            : job.model ? renderModel(model, job.place, width, height)
             : job.puff ? puff(job.depth) : job.depth;
         cache = {};
         mask = depth.map(d => d > 0.02 ? 1 : 0);

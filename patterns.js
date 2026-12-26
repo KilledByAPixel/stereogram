@@ -83,7 +83,7 @@ const hexToLab = (hex) =>
     rgbToLab(...[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255));
 
 const LUT_SIZE = 256;
-export function makePalette(params) {
+function makePalette(params) {
     let labs;
     const preset = PALETTES[params.palette];
     if (preset) labs = preset.colors.map(hexToLab);

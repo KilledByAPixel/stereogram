@@ -4,7 +4,7 @@
 // Page: controls, depth sources and display. The rendering itself lives in
 // engine.js and runs in worker.js.
 
-import { isModel, parseModel, renderModel, turnBy } from './model.js';
+import { START, isModel, parseModel, renderModel } from './model.js';
 import { PALETTES } from './patterns.js';
 import { BACKDROPS, SUBJECTS, renderSubject } from './subjects.js';
 
@@ -28,7 +28,7 @@ const offCtx    = offCanvas.getContext('2d', { willReadFrequently: true });
 
 let uploadedDepth = null;     // image element, when the depth map is an upload
 let uploadedModel = null;     // triangles, when a 3D model is
-let turn = null;              // how far the object is turned, see model.js
+let place = { ...START };     // how the object is turned, zoomed and moved, see model.js
 let hasPatternImage = false;
 let lastResult = null;        // { image, repeat } of the finished render
 
@@ -79,7 +79,7 @@ function startRender() {
 function finishRender() {
     busy = false;
     setProgress(1);
-    if (!renderPending && !drag) canvasWrapper.classList.remove('turning');
+    if (!renderPending && !drag && !wheelTimer) canvasWrapper.classList.remove('turning');
     if (renderPending) { renderPending = false; startRender(); }
 }
 
@@ -245,7 +245,7 @@ async function updateDepth() {
     if (source === 'text') sendTextDepth();
     else if (canTurn()) {
         const [width, height] = getResolution();
-        worker.postMessage({ type: 'depth', subject: source, model: !source, turn, width, height, backdrop: backdropSelect.value });
+        worker.postMessage({ type: 'depth', subject: source, model: !source, place, width, height, backdrop: backdropSelect.value });
     } else {
         try {
             const image = source ? await loadImage(source) : uploadedDepth;
@@ -272,7 +272,7 @@ async function loadFileAsDepth(file) {
         uploadedModel = null;
     }
     presetSelect.value = '';
-    resetTurn();
+    resetPlace();
     syncVisibility();
     canvasWrapper.classList.toggle('fresh', canTurn());
     updateDepth();
@@ -296,23 +296,24 @@ async function loadFileAsPattern(file) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// TURNING
+// PLACING THE OBJECT
 //
-// Dragging shows a small shaded view of the object, drawn right here so that it keeps
-// up. The picture itself is made again on letting go.
+// Drag to spin it, use the wheel to zoom, and hold the wheel to pan. Meanwhile this shows
+// a small shaded view of the object, drawn right here so that it keeps up. The picture
+// itself is made again on letting go.
 
 const canvasWrapper = byId('canvasWrapper'), turnCanvas = byId('turnCanvas');
-let drag = null, previewSize = 0;
+let drag = null, wheelTimer = 0, previewFrame = 0, previewSize = 240;
 
 function canTurn() { return !!SUBJECTS[presetSelect.value] || !presetSelect.value && !!uploadedModel; }
 
 // Models start at an angle, since many are plain from the front.
-function resetTurn() { turn = presetSelect.value ? null : turnBy(null, -0.5, 0.3); }
+function resetPlace() { place = { ...START, yaw: presetSelect.value ? 0 : -0.5 }; }
 
 function drawPreview() {
     const started = performance.now(), [fullW, fullH] = getResolution();
     const w = previewSize, h = Math.round(w * fullH / fullW), subject = presetSelect.value;
-    const depth = subject ? renderSubject(subject, w, h, turn) : renderModel(uploadedModel, turn, w, h);
+    const depth = subject ? renderSubject(subject, w, h, place) : renderModel(uploadedModel, place, w, h);
     const image = new ImageData(w, h), steep = w * 0.25;
     for (let y = 0, p = 0; y < h; y++)
         for (let x = 0; x < w; x++, p++) {
@@ -333,29 +334,37 @@ function drawPreview() {
     else if (time < 12) previewSize = Math.min(640, Math.round(w * 1.2));
 }
 
-canvasWrapper.addEventListener('pointerdown', (e) => {
-    if (drag || e.button || !canTurn() || document.fullscreenElement) return;
-    e.preventDefault();
-    canvasWrapper.setPointerCapture(e.pointerId);
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, frame: 0 };
-    previewSize = 240;
-});
-canvasWrapper.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== drag?.id) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    drag.moved = true;
+function showPreview() {
     canvasWrapper.classList.remove('fresh');
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-    const speed = 4 / Math.min(mainCanvas.clientWidth, mainCanvas.clientHeight);
-    turn = turnBy(turn, dx * speed, dy * speed);
-    drag.frame ||= requestAnimationFrame(() => {
-        if (!drag) return;
-        drag.frame = 0;
+    previewFrame ||= requestAnimationFrame(() => {
+        previewFrame = 0;
+        if (!drag && !wheelTimer) return;
         drawPreview();
         canvasWrapper.classList.add('turning');
     });
+}
+
+const canPlace = () => canTurn() && !document.fullscreenElement;
+canvasWrapper.addEventListener('pointerdown', (e) => {
+    if (drag || e.button > 1 || !canPlace()) return;
+    e.preventDefault();
+    canvasWrapper.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, pan: e.button === 1, x: e.clientX, y: e.clientY, moved: false };
+});
+canvasWrapper.addEventListener('mousedown', (e) => { if (e.button === 1 && canPlace()) e.preventDefault(); });  // no autoscroll
+canvasWrapper.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== drag?.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y, wide = mainCanvas.clientWidth, tall = mainCanvas.clientHeight;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (drag.pan) {  // its middle always stays in the picture
+        const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
+        place.x = clamp(place.x + dx / tall, wide / tall / 2);
+        place.y = clamp(place.y + dy / tall, 0.5);
+    } else place.yaw += dx * 4 / Math.min(wide, tall);
+    showPreview();
 });
 for (const type of ['pointerup', 'pointercancel'])
     canvasWrapper.addEventListener(type, (e) => {
@@ -363,9 +372,18 @@ for (const type of ['pointerup', 'pointercancel'])
         const { moved } = drag;
         drag = null;
         if (moved) updateDepth();
-        else canvasWrapper.classList.remove('turning');
     });
-turnResetBtn.addEventListener('click', () => { resetTurn(); updateDepth(); });
+canvasWrapper.addEventListener('wheel', (e) => {
+    if (!canPlace()) return;
+    e.preventDefault();
+    const amount = e.deltaY * (e.deltaMode ? 33 : 1);  // some browsers count lines
+    place.zoom = Math.max(0.3, Math.min(6, place.zoom * Math.exp(-amount * 0.0012)));
+    clearTimeout(wheelTimer);
+    wheelTimer = setTimeout(() => { wheelTimer = 0; if (!drag) updateDepth(); }, 300);
+    showPreview();
+}, { passive: false });
+turnResetBtn.addEventListener('click', () => { resetPlace(); updateDepth(); });
+tipBtn.addEventListener('click', () => { place.tip = (place.tip + 1) % 4; updateDepth(); });
 
 ///////////////////////////////////////////////////////////////////////////////
 // CONTROLS
@@ -374,19 +392,19 @@ function syncVisibility() {
     const isText = presetSelect.value === 'text';
     textGroup.hidden = fontGroup.hidden = !isText;
     turnGroup.hidden = !canTurn();
+    tipBtn.hidden = !!presetSelect.value;
     canvasWrapper.classList.toggle('turnable', canTurn());
     depthCanvas.style.display = showHeightCheck.checked ? 'block' : 'none';
 
     const pattern = patternSelect.value;
-    const plain = ['dots', 'checkerboard', 'custom'].includes(pattern);
+    const glasses = pattern === 'glasses', plain = ['dots', 'checkerboard', 'custom', 'glasses'].includes(pattern);
     const disable = (group, off) => group.classList.toggle('disabled', off);
     for (const group of [paletteGroup, satGroup, contrastGroup]) disable(group, plain);
-    const glasses = pattern === 'glasses', ownColors = paletteSelect.value === 'random';
-    for (const group of [repeatGroup, reliefGroup, dotsGroup]) disable(group, glasses);
-    disable(hueVarGroup, plain || !ownColors);
+    for (const group of [repeatGroup, depthColorGroup, reliefGroup, dotsGroup]) disable(group, glasses);
+    disable(hueVarGroup, plain || paletteSelect.value !== 'random');
     disable(scaleGroup, glasses || pattern === 'custom');
     disable(grainGroup, glasses || ['dots', 'checkerboard'].includes(pattern));
-    disable(seedGroup, glasses && !ownColors || ['checkerboard', 'custom'].includes(pattern));
+    disable(seedGroup, glasses || ['checkerboard', 'custom'].includes(pattern));
 }
 
 for (const [parent, list] of [[subjectOptions, SUBJECTS], [paletteSelect, PALETTES], [backdropSelect, BACKDROPS]])
@@ -415,7 +433,7 @@ showHeightCheck.addEventListener('change', syncVisibility);
 dotsCheck.addEventListener('change', present);
 
 for (const el of [resolutionSelect, backdropSelect]) el.addEventListener('change', updateDepth);
-presetSelect.addEventListener('change', () => { canvasWrapper.classList.remove('fresh'); resetTurn(); syncVisibility(); updateDepth(); });
+presetSelect.addEventListener('change', () => { canvasWrapper.classList.remove('fresh'); resetPlace(); syncVisibility(); updateDepth(); });
 textInput.addEventListener('input', updateDepth);
 fontSelect.addEventListener('change', updateDepth);
 
@@ -449,8 +467,8 @@ resetBtn.addEventListener('click', () => {
     for (const slider of sliders) { slider.value = slider.defaultValue; showValue(slider); }
     for (const el of document.querySelectorAll('.sidebar input[type="checkbox"]')) el.checked = el.defaultChecked;
     outlineColor.value = outlineColor.defaultValue;
-    const source = () => resolutionSelect.value + backdropSelect.value + turn, oldSource = source();
-    resetTurn();
+    const source = () => resolutionSelect.value + backdropSelect.value + JSON.stringify(place), oldSource = source();
+    resetPlace();
     for (const select of [patternSelect, paletteSelect, resolutionSelect, backdropSelect])
         select.value = [...select.options].find(o => o.defaultSelected)?.value ?? select.options[0].value;
     syncVisibility();

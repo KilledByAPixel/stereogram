@@ -70,46 +70,42 @@ export function parseModel(buffer, name) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// TURNING
-//
-// A turn is a 3x3 rotation, row by row, or null for none.
-
-// Turn further, as seen by the viewer: the front moves right by `yaw`, down by `pitch`.
-export function turnBy(turn, yaw, pitch) {
-    const [a, b, c, d, e, f, g, h, i] = turn || [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    const sy = Math.sin(yaw), cy = Math.cos(yaw), sp = Math.sin(pitch), cp = Math.cos(pitch);
-    const x = [a * cy + g * sy, b * cy + h * sy, c * cy + i * sy];
-    const z = [g * cy - a * sy, h * cy - b * sy, i * cy - c * sy], y = [d, e, f];
-    return [...x, ...y.map((v, k) => v * cp - z[k] * sp), ...z.map((v, k) => v * cp + y[k] * sp)];
-}
-
-///////////////////////////////////////////////////////////////////////////////
 // DRAWING
 
-// Draw a model as big as fits. Returns a depth map like the ones from subjects.js: 0
-// is the backdrop and the model spans 0.25 to 1.
-export function renderModel(triangles, turn, w, h) {
-    const [a, b, c, d, e, f, g, i, j] = turn || [1, 0, 0, 0, 1, 0, 0, 0, 1];
+// How an object is placed: spun around its up axis by `yaw`, zoomed, and moved by a
+// share of the picture's height. Models can also be tipped over by quarter turns, since
+// files don't agree on which way is up.
+export const START = { yaw: 0, tip: 0, zoom: 1, x: 0, y: 0 };
+
+// Draw a model, seen from slightly above. Returns a depth map like the ones from
+// subjects.js: 0 is the backdrop and the model spans 0.25 to 1.
+export function renderModel(triangles, place, w, h) {
+    const CAMERA = 0.3, sp = Math.sin(CAMERA), cp = Math.cos(CAMERA);
+    const sy = Math.sin(place.yaw), cy = Math.cos(place.yaw);
     const points = new Float32Array(triangles.length);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    let wide = 1e-6, top = -Infinity, bottom = Infinity;
     for (let p = 0; p < points.length; p += 3) {
-        const x = triangles[p], y = triangles[p + 1], z = triangles[p + 2];
-        const px = points[p] = a * x + b * y + c * z, py = points[p + 1] = d * x + e * y + f * z;
-        points[p + 2] = g * x + i * y + j * z;
-        if (px < x0) x0 = px;
-        if (px > x1) x1 = px;
-        if (py < y0) y0 = py;
-        if (py > y1) y1 = py;
+        let x = triangles[p], y = triangles[p + 1], z = triangles[p + 2];
+        for (let k = 0; k < place.tip; k++) [y, z] = [z, -y];
+        // Make room for every angle, so that it stays the same size while it spins.
+        const around = Math.sqrt(x * x + z * z);
+        wide = Math.max(wide, around);
+        top = Math.max(top, y * cp + around * sp);
+        bottom = Math.min(bottom, y * cp - around * sp);
+        [x, z] = [x * cy + z * sy, z * cy - x * sy];
+        points[p] = x;
+        points[p + 1] = y * cp - z * sp;
+        points[p + 2] = z * cp + y * sp;
     }
     // Leave room at the sides, where only one eye can see.
-    const scale = Math.min(w * 0.82 / (x1 - x0 || 1e-6), h * 0.9 / (y1 - y0 || 1e-6));
-    const left = w / 2 - (x0 + x1) / 2 * scale, top = h / 2 + (y0 + y1) / 2 * scale;
+    const scale = Math.min(w * 0.41 / wide, h * 0.9 / (top - bottom)) * place.zoom;
+    const midX = w / 2 + place.x * h, midY = h / 2 + place.y * h + (top + bottom) / 2 * scale;
 
     const out = new Float32Array(w * h).fill(-9);
     for (let p = 0; p < points.length; p += 9) {
-        const ax = left + points[p] * scale - 0.5, ay = top - points[p + 1] * scale - 0.5, az = points[p + 2];
-        const bx = left + points[p + 3] * scale - 0.5, by = top - points[p + 4] * scale - 0.5, bz = points[p + 5];
-        const cx = left + points[p + 6] * scale - 0.5, cy = top - points[p + 7] * scale - 0.5, cz = points[p + 8];
+        const ax = midX + points[p] * scale - 0.5, ay = midY - points[p + 1] * scale - 0.5, az = points[p + 2];
+        const bx = midX + points[p + 3] * scale - 0.5, by = midY - points[p + 4] * scale - 0.5, bz = points[p + 5];
+        const cx = midX + points[p + 6] * scale - 0.5, cy = midY - points[p + 7] * scale - 0.5, cz = points[p + 8];
         const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
         if (!area) continue;
         const fromX = Math.max(0, Math.ceil(Math.min(ax, bx, cx))), toX = Math.min(w - 1, Math.floor(Math.max(ax, bx, cx)));
