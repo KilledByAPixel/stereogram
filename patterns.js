@@ -247,22 +247,31 @@ const SHAPES = {
     },
 };
 
-// Cut the hidden object out of its own depth map so it can be used as a stamp.
-function subjectShape({ depth, w, h }) {
-    let lo = 1, hi = 0;
-    for (const d of depth) { if (d < lo) lo = d; if (d > hi) hi = d; }
-    const floor = lo + (hi - lo) * 0.06;
+// The box around everything above a level, and whether it fills the frame.
+function findBounds(map, level, w, h) {
     let x0 = w, x1 = -1, y0 = h, y1 = -1;
     for (let y = 0, p = 0; y < h; y++)
         for (let x = 0; x < w; x++, p++)
-            if (depth[p] > floor) {
+            if (map[p] > level) {
                 if (x < x0) x0 = x; if (x > x1) x1 = x;
                 if (y < y0) y0 = y; if (y > y1) y1 = y;
             }
+    return { x0, x1, y0, y1, full: x1 - x0 > w * 0.97 && y1 - y0 > h * 0.97 };
+}
+
+// Cut the hidden object out of its own depth map so it can be used as a stamp.
+function subjectShape({ depth, mask, w, h }, invert) {
+    // Stand it on nothing and the right way out, or its backdrop would be cut out with
+    // it. When everything is marked as object, only the depth can tell them apart.
+    if (mask && !findBounds(mask, 0.5, w, h).full)
+        depth = depth.map((d, p) => !mask[p] ? 0 : invert ? 1 - d : d);
+    let lo = 1, hi = 0;
+    for (const d of depth) { if (d < lo) lo = d; if (d > hi) hi = d; }
+    const floor = lo + (hi - lo) * 0.06;
+    const { x0, x1, y0, y1, full } = findBounds(depth, floor, w, h);
     if (x1 <= x0 || y1 <= y0) return SHAPES.gems;
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     // A depth map that fills the frame has no outline, so cut a disc from it.
-    const full = x1 - x0 > w * 0.97 && y1 - y0 > h * 0.97;
     const reach = full ? h / 2 : Math.max(x1 - x0, y1 - y0) / 2;
     const scale = 1 / (hi - lo || 1);
     return (x, y) => {
@@ -746,7 +755,7 @@ export function paintThreads(threads, params, subject) {
     } else {
         Object.assign(cloth, findTears(threads));
         if (pattern === 'subject' || SHAPES[pattern])
-            paintStamps(cloth, pattern === 'subject' ? subjectShape(subject) : SHAPES[pattern],
+            paintStamps(cloth, pattern === 'subject' ? subjectShape(subject, params.invert) : SHAPES[pattern],
                 cell * 1.7 * (pattern === 'subject' ? 1.25 : ['hearts', 'snowflakes', 'fish'].includes(pattern) ? 1.2 : 1),
                 random, palette, !['subject', 'hearts', 'fish'].includes(pattern));
         else if (pattern === 'mosaic') paintMosaic(cloth, palette, random);

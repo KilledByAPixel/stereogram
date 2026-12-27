@@ -519,7 +519,7 @@ export function renderStereogram(job, onProgress = () => {}) {
     const { data, edges, down, near, far } = stage('paint', [art, job.patternVersion], () => {
         const lift = params.relief &&
             blur(depth, w, h, repeat * 0.05).map(v => v * params.relief * repeat * 1.5);
-        return paintThreads(threads, params, { depth, w, h, lift, image: job.patternImage });
+        return paintThreads(threads, params, { depth, mask: job.mask, w, h, lift, image: job.patternImage });
     });
     onProgress(0.7);
 
